@@ -1,11 +1,15 @@
 # Docker Dashboard
 #
 #   docker compose up -d --build
-#   docker compose logs dashboard    # shows the generated sign-in token
+#   docker compose logs dashboard    # first start: shows the generated sign-in token
 #
 # then open http://localhost:8080 and sign in with that token. It is saved in
-# the dashboard-data volume and reused on restart. The token is never read
-# from .env, so a stray .env file can't set or leak it.
+# the dashboard-data volume and reused on restart, when it is no longer
+# printed; show it again with:
+#
+#   docker compose exec dashboard /docker-dashboard token
+#
+# The token is never read from .env, so a stray .env file can't set or leak it.
 
 services:
   dashboard:

@@ -79,7 +79,36 @@ func loadToken(token, file string) (_ string, generated bool, _ error) {
 	return token, false, nil
 }
 
+// showTokenCmd is how to print a saved token from a running container. The
+// image is distroless, so there is no shell to cat the file with.
+const showTokenCmd = "docker compose exec dashboard /docker-dashboard token"
+
+// printToken implements the "token" subcommand: it prints the configured
+// token (DASHBOARD_TOKEN, else DASHBOARD_TOKEN_FILE) and never generates one.
+func printToken() error {
+	token := os.Getenv("DASHBOARD_TOKEN")
+	if f := os.Getenv("DASHBOARD_TOKEN_FILE"); token == "" && f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return fmt.Errorf("read DASHBOARD_TOKEN_FILE: %w", err)
+		}
+		token = strings.TrimSpace(string(b))
+	}
+	if token == "" {
+		return errors.New("no token is configured: set DASHBOARD_TOKEN or DASHBOARD_TOKEN_FILE (a generated token without a file is only in the server's startup logs)")
+	}
+	fmt.Println(token)
+	return nil
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "token" {
+		if err := printToken(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
@@ -108,6 +137,10 @@ func run() error {
 		} else {
 			slog.Warn("the generated token changes on every restart; set DASHBOARD_TOKEN or DASHBOARD_TOKEN_FILE to keep it")
 		}
+	} else if f := os.Getenv("DASHBOARD_TOKEN_FILE"); os.Getenv("DASHBOARD_TOKEN") == "" && f != "" {
+		// Only the first start prints a generated token, and recreating the
+		// container loses those logs, so say where it is instead.
+		slog.Info("using the sign-in token saved earlier", "file", f, "show it with", showTokenCmd)
 	}
 
 	dc, err := docker.New(os.Getenv("DOCKER_HOST"))

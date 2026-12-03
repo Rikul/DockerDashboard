@@ -18,7 +18,7 @@ docker compose up -d --build
 docker compose logs dashboard   # the generated sign-in token is printed here
 ```
 
-Open <http://localhost:8080> and sign in with that token. It is saved in the `dashboard-data` volume, so it stays the same across restarts and upgrades. Lost it? `docker compose cp dashboard:/data/token - | tar -xO` prints it again; `docker compose down -v` deletes the volume so a new one is generated on the next start. The compose file never reads the token from `.env`.
+Open <http://localhost:8080> and sign in with that token. It is saved in the `dashboard-data` volume, so it stays the same across restarts and upgrades. Only that first start prints it; later starts log where it is saved. Lost it? `docker compose exec dashboard /docker-dashboard token` prints it again; `docker compose down -v` deletes the volume so a new one is generated on the next start. The compose file never reads the token from `.env`.
 
 The dashboard starts **read-only**. To start, stop, remove, pull and so on, set `READ_ONLY: "false"` in `docker-compose.yml` and run `docker compose up -d` again.
 

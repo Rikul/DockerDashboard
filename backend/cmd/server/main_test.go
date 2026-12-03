@@ -57,3 +57,26 @@ func TestLoadToken(t *testing.T) {
 		t.Fatalf("empty file: %v", err)
 	}
 }
+
+func TestPrintToken(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	t.Setenv("DASHBOARD_TOKEN", "")
+	t.Setenv("DASHBOARD_TOKEN_FILE", file)
+	// A missing file is an error, and the subcommand must not create one.
+	if err := printToken(); err == nil {
+		t.Fatal("missing file accepted")
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Fatal("printToken generated a token file")
+	}
+	if err := os.WriteFile(file, []byte("saved-0123456789abcdef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := printToken(); err != nil {
+		t.Fatalf("saved token: %v", err)
+	}
+	t.Setenv("DASHBOARD_TOKEN_FILE", "")
+	if err := printToken(); err == nil {
+		t.Fatal("no token configured, but no error")
+	}
+}
