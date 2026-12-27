@@ -62,7 +62,7 @@ type incident struct {
 	// Crashes seen as events. A quick restart hides them from snapshots.
 	crashes  int
 	lastExit string
-	oom      bool // the kernel killed a process and the container hasn't died yet
+	oom      time.Time // when the kernel last killed a process in it
 
 	last     time.Time // when it was last seen happening
 	waiting  time.Time // since when the current stage has been unreported
@@ -109,6 +109,21 @@ func newTracker(wait, cooldown time.Duration) *tracker {
 	return &tracker{wait: wait, cooldown: cooldown, open: map[key]*incident{}}
 }
 
+// over reports whether a problem has been gone long enough to be forgotten.
+func (t *tracker) over(in *incident, now time.Time) bool {
+	return len(in.reasons) == 0 && now.Sub(in.last) >= t.cooldown
+}
+
+// crashEvent returns the crash incident an event belongs to, starting a new
+// one if the last is over.
+func (t *tracker) crashEvent(id string, now time.Time) *incident {
+	k := key{id, crash}
+	if in := t.open[k]; in != nil && t.over(in, now) {
+		delete(t.open, k)
+	}
+	return t.incident(k)
+}
+
 func (t *tracker) incident(k key) *incident {
 	in := t.open[k]
 	if in == nil {
@@ -122,26 +137,30 @@ func (t *tracker) incident(k key) *incident {
 func (t *tracker) event(now time.Time, e events.Event) {
 	switch e.Kind {
 	case events.OOM:
-		in := t.incident(key{e.ID, crash})
-		in.oom, in.last = true, now
+		in := t.crashEvent(e.ID, now)
+		in.oom, in.last = now, now
 	case events.Died:
-		in := t.incident(key{e.ID, crash})
+		in := t.crashEvent(e.ID, now)
 		in.crashes++
 		in.last = now
 		switch {
-		case in.oom:
+		case !in.oom.IsZero() && now.Sub(in.oom) <= oomWindow:
 			in.lastExit = "out of memory"
 		case e.ExitCode != nil:
 			in.lastExit = fmt.Sprintf("exit code %d", *e.ExitCode)
 		default:
 			in.lastExit = "exit code unknown"
 		}
-		in.oom = false
+		in.oom = time.Time{}
 		if in.waiting.IsZero() && in.currentStage() > in.reported {
 			in.waiting = now
 		}
 	}
 }
+
+// oomWindow is how soon after an out-of-memory kill a death is put down to
+// it. The kernel may also kill a child process the container lives without.
+const oomWindow = 10 * time.Second
 
 // line is what a message says about one container.
 type line struct {
@@ -171,7 +190,7 @@ func (t *tracker) snapshot(now time.Time, containers []Container) []line {
 
 	due := map[string][]key{}
 	for k, in := range t.open {
-		if _, exists := names[k.id]; !exists || len(in.reasons) == 0 && now.Sub(in.last) >= t.cooldown {
+		if _, exists := names[k.id]; !exists || t.over(in, now) {
 			delete(t.open, k)
 			continue
 		}

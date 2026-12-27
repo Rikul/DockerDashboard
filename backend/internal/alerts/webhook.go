@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Message is one alert.
@@ -29,9 +30,14 @@ const (
 	Discord = "discord"
 )
 
-// maxText keeps a message under the lowest limit of the three services
-// (Discord's 2000 characters) with room for the title and formatting.
-const maxText = 1500
+// These keep a message under the lowest limit of the three services
+// (Discord's 2000 characters). Escaping at most doubles a Discord title, so
+// the title and formatting fit in what maxText leaves.
+const (
+	maxText  = 1500 // all lines together, after escaping
+	maxLine  = 300  // one line, before escaping
+	maxTitle = 200  // before escaping
+)
 
 // Webhook posts messages to one URL. The URL is a secret (anyone who has it
 // can post), so errors never contain it.
@@ -108,7 +114,7 @@ func (w *Webhook) Send(ctx context.Context, m Message) error {
 		return &sendError{msg: fmt.Sprintf("%s: %v", w.host, err), retry: true}
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) // so the connection can be reused
 	switch code := resp.StatusCode; {
 	case code < 300:
 		return nil
@@ -116,7 +122,8 @@ func (w *Webhook) Send(ctx context.Context, m Message) error {
 		return &sendError{msg: fmt.Sprintf("%s answered HTTP %d, a redirect: set ALERT_WEBHOOK_URL to the final address", w.host, code)}
 	default:
 		e := &sendError{
-			msg:   strings.TrimSpace(fmt.Sprintf("%s answered HTTP %d %s", w.host, code, bytes.TrimSpace(body))),
+			// The response body is left out, as it can repeat the address.
+			msg:   strings.TrimSpace(fmt.Sprintf("%s answered HTTP %d %s", w.host, code, http.StatusText(code))),
 			retry: code >= 500 || code == http.StatusTooManyRequests || code == http.StatusRequestTimeout,
 		}
 		if s, err := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64); err == nil && s > 0 {
@@ -127,7 +134,7 @@ func (w *Webhook) Send(ctx context.Context, m Message) error {
 }
 
 func (w *Webhook) request(ctx context.Context, m Message) (*http.Request, error) {
-	text := m.text()
+	title := cut(m.Title, maxTitle)
 	var (
 		body        []byte
 		err         error
@@ -135,15 +142,15 @@ func (w *Webhook) request(ctx context.Context, m Message) (*http.Request, error)
 	)
 	switch w.format {
 	case Ntfy:
-		body, contentType = []byte(text), "text/plain; charset=utf-8"
+		body, contentType = []byte(m.text(strings.NewReplacer())), "text/plain; charset=utf-8"
 	case Slack:
 		// These three characters are Slack's control characters.
 		esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-		body, err = json.Marshal(map[string]any{"text": "*" + esc.Replace(m.Title) + "*\n" + esc.Replace(text)})
+		body, err = json.Marshal(map[string]any{"text": "*" + esc.Replace(title) + "*\n" + m.text(esc)})
 	case Discord:
 		esc := strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`)
 		body, err = json.Marshal(map[string]any{
-			"content":          "**" + esc.Replace(m.Title) + "**\n" + esc.Replace(text),
+			"content":          "**" + esc.Replace(title) + "**\n" + m.text(esc),
 			"allowed_mentions": map[string]any{"parse": []string{}},
 		})
 	}
@@ -156,7 +163,7 @@ func (w *Webhook) request(ctx context.Context, m Message) (*http.Request, error)
 	}
 	req.Header.Set("Content-Type", contentType)
 	if w.format == Ntfy {
-		req.Header.Set("Title", mime.QEncoding.Encode("utf-8", m.Title))
+		req.Header.Set("Title", mime.QEncoding.Encode("utf-8", title))
 		if m.Urgent {
 			req.Header.Set("Priority", "high")
 			req.Header.Set("Tags", "rotating_light")
@@ -167,10 +174,22 @@ func (w *Webhook) request(ctx context.Context, m Message) (*http.Request, error)
 	return req, nil
 }
 
-// text joins the lines, leaving out those that don't fit.
-func (m Message) text() string {
+// cut shortens s to at most n bytes, plus an ellipsis, between characters.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
+}
+
+// text escapes and joins the lines, leaving out those that don't fit.
+func (m Message) text(esc *strings.Replacer) string {
 	var b strings.Builder
 	for i, l := range m.Lines {
+		l = esc.Replace(cut(l, maxLine))
 		if i > 0 && b.Len()+len(l) > maxText {
 			fmt.Fprintf(&b, "\n…and %d more", len(m.Lines)-i)
 			break

@@ -37,6 +37,7 @@ type Server struct {
 
 	inspectMu    sync.Mutex
 	inspectCache map[string]inspectEntry
+	inspectGen   int // grows with each event, so an inspect begun before it isn't cached
 
 	dfMu     sync.Mutex
 	dfCache  *docker.DiskUsage
@@ -71,6 +72,7 @@ func New(cfg Config, dc *docker.Client, sc *stats.Collector, er *events.Recorder
 	er.OnEvent(func(e events.Event) {
 		s.inspectMu.Lock()
 		delete(s.inspectCache, e.ID)
+		s.inspectGen++
 		s.inspectMu.Unlock()
 	})
 	return s

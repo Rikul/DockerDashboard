@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Rikul/DockerDashboard/backend/internal/events"
 )
@@ -88,8 +89,42 @@ func TestLongMessageIsCut(t *testing.T) {
 	for range 100 {
 		m.Lines = append(m.Lines, strings.Repeat("x", 99))
 	}
-	if got := m.text(); len(got) > maxText+50 || !strings.HasSuffix(got, "\n…and 85 more") {
+	if got := m.text(strings.NewReplacer()); len(got) > maxText+50 || !strings.HasSuffix(got, "\n…and 85 more") {
 		t.Errorf("%d bytes, ending %q", len(got), got[len(got)-30:])
+	}
+}
+
+func TestDiscordLimitCountsEscaping(t *testing.T) {
+	name := "a" + strings.Repeat("_", 100)
+	many := Message{Title: "12 containers need attention on nas"}
+	for range 12 {
+		many.Lines = append(many.Lines, name+": Exited with code 1")
+	}
+	long := strings.Repeat("_", 3000)
+	for _, m := range []Message{many, {Title: long, Lines: []string{long, long, long, long}}} {
+		srv, got := receiver(t)
+		w, _ := NewWebhook(srv.URL, Discord)
+		if err := w.Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		var d struct{ Content string }
+		if err := json.Unmarshal([]byte((<-got).body), &d); err != nil {
+			t.Fatal(err)
+		}
+		if n := utf8.RuneCountInString(d.Content); n > 2000 || !strings.Contains(d.Content, " more") {
+			t.Errorf("%d characters, ending %q", n, d.Content[len(d.Content)-30:])
+		}
+	}
+}
+
+func TestSendErrorLeavesOutTheResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "cannot POST "+r.URL.Path, 404)
+	}))
+	defer srv.Close()
+	w, _ := NewWebhook(srv.URL+"/SECRET", Slack)
+	if err := w.Send(t.Context(), Message{Title: "x"}); err == nil || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "HTTP 404 Not Found") {
+		t.Errorf("got %v", err)
 	}
 }
 
@@ -138,15 +173,13 @@ func (f fakeSource) Attention(context.Context) ([]Container, error) { return f, 
 func (f fakeSource) HostName(context.Context) string                { return "nas" }
 
 func TestMonitorDeliversAfterRetry(t *testing.T) {
-	old := retryAfter
-	retryAfter = []time.Duration{time.Millisecond}
-	t.Cleanup(func() { retryAfter = old })
-	srv, got := receiver(t, 500)
+	srv, got := receiver(t, 500, 500, 500) // more often than there are waits
 	w, err := NewWebhook(srv.URL, "ntfy")
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := New(fakeSource{ct("web")}, w, time.Minute)
+	m.retry = []time.Duration{time.Millisecond, time.Millisecond}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { m.deliver(ctx); close(done) }()
@@ -157,7 +190,7 @@ func TestMonitorDeliversAfterRetry(t *testing.T) {
 	m.check(ctx, time.Now().Add(groupWait))
 	m.Event(events.Event{ID: "web", Kind: events.Died, ExitCode: &code, Time: time.Now()})
 	m.check(ctx, time.Now().Add(groupWait))
-	for range 2 { // the failed attempt and the retry
+	for range 4 { // the failed attempts and the one that works
 		select {
 		case r := <-got:
 			if r.header.Get("Title") != "web needs attention on nas" || r.body != "web: Died (exit code 1), then started again" {
@@ -166,5 +199,24 @@ func TestMonitorDeliversAfterRetry(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("no message")
 		}
+	}
+}
+
+func TestFullQueueKeepsProblemsForLater(t *testing.T) {
+	w, _ := NewWebhook("http://127.0.0.1:1", Slack)
+	m := New(fakeSource{ct("web", exited)}, w, time.Minute)
+	for range queueSize {
+		m.queue <- Message{}
+	}
+	now := time.Now()
+	m.check(t.Context(), now)
+	m.check(t.Context(), now.Add(time.Minute))
+	for range queueSize {
+		<-m.queue
+	}
+	m.check(t.Context(), now.Add(2*time.Minute))
+	m.check(t.Context(), now.Add(3*time.Minute))
+	if len(m.queue) != 1 {
+		t.Fatalf("want the problem reported once there is room, got %d messages", len(m.queue))
 	}
 }

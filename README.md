@@ -40,7 +40,7 @@ Check it with `docker compose exec dashboard /docker-dashboard test-alert`.
 - A problem is reported 10 to 20 seconds after it starts. Containers that fail together share one message, and a problem that has passed by then is skipped, unless the container died and came back.
 - A restart loop is one message, not one per restart. You hear about the same container again only if it gets worse (it dies once, keeps dying, then stays down), if something else goes wrong with it, or if the problem comes back after being gone for `ALERT_COOLDOWN`.
 - Open problems aren't saved, so restarting the dashboard reports the ones that still exist again, in one message.
-- Failed deliveries are retried for about 12 minutes. The address is a secret and is never logged.
+- Failed deliveries are retried until they get through, unless the service refuses them (HTTP 4xx), which is logged. The address is a secret and is never logged.
 
 ## Development
 

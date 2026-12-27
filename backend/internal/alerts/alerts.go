@@ -21,8 +21,9 @@ const (
 	queueSize = 32
 )
 
-// retryAfter is how long to wait before each further attempt.
-var retryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+// retrySchedule is how long to wait before each further attempt. The last
+// wait repeats until the message gets through.
+var retrySchedule = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
 // Source tells the monitor about containers.
 type Source interface {
@@ -38,6 +39,7 @@ type Monitor struct {
 	hook    *Webhook
 	started time.Time
 	queue   chan Message
+	retry   []time.Duration // see retrySchedule
 
 	mu      sync.Mutex
 	tracker *tracker
@@ -46,7 +48,7 @@ type Monitor struct {
 // New makes a monitor. A problem has to be gone for cooldown before it is
 // reported again.
 func New(src Source, hook *Webhook, cooldown time.Duration) *Monitor {
-	return &Monitor{src: src, hook: hook, started: time.Now(), queue: make(chan Message, queueSize), tracker: newTracker(groupWait, cooldown)}
+	return &Monitor{src: src, hook: hook, started: time.Now(), queue: make(chan Message, queueSize), retry: retrySchedule, tracker: newTracker(groupWait, cooldown)}
 }
 
 // Event takes a container event (see events.Recorder.OnEvent).
@@ -75,6 +77,11 @@ func (m *Monitor) Run(ctx context.Context) {
 }
 
 func (m *Monitor) check(ctx context.Context, now time.Time) {
+	if len(m.queue) == cap(m.queue) {
+		// The webhook has been failing for long. Leave new problems
+		// unreported, so they go out together once there is room.
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	list, err := m.src.Attention(ctx)
@@ -90,11 +97,7 @@ func (m *Monitor) check(ctx context.Context, now time.Time) {
 	if len(lines) == 0 {
 		return
 	}
-	select {
-	case m.queue <- message(m.src.HostName(ctx), lines):
-	default:
-		slog.Error("alerts: too many undelivered messages; dropped one", "containers", len(lines))
-	}
+	m.queue <- message(m.src.HostName(ctx), lines) // has room: only check adds to it
 }
 
 func message(host string, lines []line) Message {
@@ -112,7 +115,8 @@ func message(host string, lines []line) Message {
 	return msg
 }
 
-// deliver sends queued messages in order, retrying each for a while.
+// deliver sends queued messages in order, retrying each until it is accepted
+// or refused for good.
 func (m *Monitor) deliver(ctx context.Context) {
 	for {
 		select {
@@ -129,11 +133,11 @@ func (m *Monitor) deliver(ctx context.Context) {
 					return
 				}
 				var se *sendError
-				if !errors.As(err, &se) || !se.retry || try >= len(retryAfter) {
+				if !errors.As(err, &se) || !se.retry {
 					slog.Error("alert not delivered", "title", msg.Title, "err", err)
 					break
 				}
-				wait := max(retryAfter[try], se.after)
+				wait := max(m.retry[min(try, len(m.retry)-1)], se.after)
 				slog.Warn("alert not delivered; will retry", "err", err, "in", wait)
 				select {
 				case <-ctx.Done():

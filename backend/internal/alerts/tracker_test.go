@@ -115,6 +115,26 @@ func TestChildOOMAloneIsNotReported(t *testing.T) {
 	}
 }
 
+func TestOldOOMIsNotBlamedForALaterDeath(t *testing.T) {
+	s := newSim(t)
+	s.tr.event(s.now, events.Event{ID: "db", Kind: events.OOM})
+	s.run(time.Minute, ct("db"))
+	s.die("db", 2)
+	s.run(time.Minute, ct("db"))
+	s.want("db: Died (exit code 2), then started again")
+}
+
+func TestDeathJustAfterCooldownIsNew(t *testing.T) {
+	s := newSim(t)
+	s.die("web", 1)
+	s.run(10*time.Minute, ct("web"))
+	s.want("web: Died (exit code 1), then started again")
+	s.now = s.now.Add(time.Second) // the cooldown is over, but no snapshot has noticed
+	s.die("web", 1)
+	s.run(time.Minute, ct("web"))
+	s.want("web: Died (exit code 1), then started again")
+}
+
 func TestBlipIsNotReported(t *testing.T) {
 	s := newSim(t)
 	s.run(checkEvery, ct("web", nearLimit))
