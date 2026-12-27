@@ -121,8 +121,7 @@ func TestHistoryDropsOldData(t *testing.T) {
 	if _, err := os.Stat(first); err != nil {
 		t.Fatal("removed a day file that is still in range")
 	}
-	h.record(histNow.Add(Retention+24*time.Hour), obs("b", "new", 1, 1))
-	h.record(histNow.Add(Retention+24*time.Hour+Bucket), nil)
+	h.record(histNow.Add(Retention+24*time.Hour), nil) // even with nothing running
 	if _, err := os.Stat(first); err == nil {
 		t.Fatal("old day file was kept")
 	}

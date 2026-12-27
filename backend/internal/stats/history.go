@@ -198,7 +198,8 @@ func (h *History) record(now time.Time, obs []observation) {
 	start := now.Truncate(Bucket).Unix()
 	h.mu.Lock()
 	var rows []row
-	if start != h.openAt {
+	rollover := start != h.openAt
+	if rollover {
 		rows = h.closeBucket(now)
 		h.openAt = start
 	}
@@ -219,7 +220,9 @@ func (h *History) record(now time.Time, obs []observation) {
 		t.name, t.seq = o.name, h.seq
 	}
 	h.mu.Unlock()
-	h.save(now, rows)
+	if rollover {
+		h.save(now, rows)
+	}
 }
 
 // flush saves the bucket being filled, for shutdown.
@@ -265,6 +268,7 @@ func round2(f float64) float64 { return float64(int64(f*100+0.5)) / 100 }
 
 // save appends rows to the files of their days. Rows that can't be saved are
 // kept and tried again with the next bucket; until then they are in memory.
+// It also deletes expired files, so call it even when there are no rows.
 func (h *History) save(now time.Time, rows []row) {
 	if h.dir == "" {
 		return
@@ -278,9 +282,6 @@ func (h *History) save(now time.Time, rows []row) {
 		}
 	}
 	h.unsaved = nil
-	if len(byDay) == 0 {
-		return
-	}
 	for day, rows := range byDay {
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf) // ends each row with a newline

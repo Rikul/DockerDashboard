@@ -81,7 +81,9 @@ export function UsageChart({
     r: Math.min(W * 0.4, (max(data, (d) => textWidth(`${d.name} ${endValue(d)}`)) ?? 0) + 14),
   };
   const [t0, t1] = extent(all, (p) => p.t) as [Date | undefined, Date | undefined];
-  const x = scaleTime([t0 ?? new Date(Date.now() - 3600e3), t1 ?? new Date()], [m.l, W - m.r]);
+  // The history runs up to now, even if every line in it ended earlier.
+  const end = stepSec || !t1 ? new Date(Math.max(Date.now(), +(t1 ?? 0))) : t1;
+  const x = scaleTime([t0 ?? new Date(Date.now() - 3600e3), end], [m.l, W - m.r]);
   const y = scaleLinear([0, yUnits.domain()[1]! * unit], [H - m.b, m.t]);
   const path = line<{ t: Date; v: number }>()
     .x((p) => x(p.t))
