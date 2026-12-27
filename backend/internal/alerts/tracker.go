@@ -138,13 +138,13 @@ func (t *tracker) event(now time.Time, e events.Event) {
 	switch e.Kind {
 	case events.OOM:
 		in := t.crashEvent(e.ID, now)
-		in.oom, in.last = now, now
+		in.oom, in.last = e.Time, now
 	case events.Died:
 		in := t.crashEvent(e.ID, now)
 		in.crashes++
 		in.last = now
 		switch {
-		case !in.oom.IsZero() && now.Sub(in.oom) <= oomWindow:
+		case !in.oom.IsZero() && e.Time.Sub(in.oom) <= oomWindow: // by the daemon's clock, as events can arrive late
 			in.lastExit = "out of memory"
 		case e.ExitCode != nil:
 			in.lastExit = fmt.Sprintf("exit code %d", *e.ExitCode)
@@ -171,8 +171,9 @@ type line struct {
 }
 
 // snapshot takes the current state of every container and returns what to
-// report now, by container name.
-func (t *tracker) snapshot(now time.Time, containers []Container) []line {
+// report now, by container name. With canReport false it returns nothing and
+// keeps what is due for a later snapshot.
+func (t *tracker) snapshot(now time.Time, containers []Container, canReport bool) []line {
 	names := make(map[string]string, len(containers))
 	for _, in := range t.open {
 		in.reasons, in.stage = nil, stageNone
@@ -204,6 +205,10 @@ func (t *tracker) snapshot(now time.Time, containers []Container) []line {
 		if now.Sub(in.waiting) >= t.wait {
 			due[k.id] = append(due[k.id], k)
 		}
+	}
+
+	if !canReport {
+		return nil
 	}
 
 	out := make([]line, 0, len(due))

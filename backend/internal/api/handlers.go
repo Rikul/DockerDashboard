@@ -169,7 +169,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 func (s *Server) inspect(ctx context.Context, c docker.Container) (docker.ContainerJSON, error) {
 	s.inspectMu.Lock()
 	e, ok := s.inspectCache[c.ID]
-	gen := s.inspectGen
+	gen := s.inspectGen[c.ID]
 	s.inspectMu.Unlock()
 	if ok && e.state == c.State && time.Since(e.at) < 30*time.Second {
 		return e.data, nil
@@ -179,7 +179,7 @@ func (s *Server) inspect(ctx context.Context, c docker.Container) (docker.Contai
 		return data, err
 	}
 	s.inspectMu.Lock()
-	if gen == s.inspectGen {
+	if gen == s.inspectGen[c.ID] {
 		s.inspectCache[c.ID] = inspectEntry{state: c.State, at: time.Now(), data: data}
 	}
 	s.inspectMu.Unlock()
@@ -265,6 +265,11 @@ func (s *Server) containerViews(ctx context.Context) ([]ContainerView, error) {
 	for id := range s.inspectCache {
 		if !live[id] {
 			delete(s.inspectCache, id)
+		}
+	}
+	for id := range s.inspectGen {
+		if !live[id] {
+			delete(s.inspectGen, id)
 		}
 	}
 	s.inspectMu.Unlock()

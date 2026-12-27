@@ -77,11 +77,6 @@ func (m *Monitor) Run(ctx context.Context) {
 }
 
 func (m *Monitor) check(ctx context.Context, now time.Time) {
-	if len(m.queue) == cap(m.queue) {
-		// The webhook has been failing for long. Leave new problems
-		// unreported, so they go out together once there is room.
-		return
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	list, err := m.src.Attention(ctx)
@@ -91,8 +86,11 @@ func (m *Monitor) check(ctx context.Context, now time.Time) {
 		}
 		return
 	}
+	// The queue only fills up when the webhook has been failing for long.
+	// New problems then go out together once there is room.
+	room := len(m.queue) < cap(m.queue)
 	m.mu.Lock()
-	lines := m.tracker.snapshot(now, list)
+	lines := m.tracker.snapshot(now, list, room)
 	m.mu.Unlock()
 	if len(lines) == 0 {
 		return

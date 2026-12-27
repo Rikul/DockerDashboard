@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Rikul/DockerDashboard/backend/internal/attention"
 	"github.com/Rikul/DockerDashboard/backend/internal/events"
 )
 
@@ -218,5 +219,35 @@ func TestFullQueueKeepsProblemsForLater(t *testing.T) {
 	m.check(t.Context(), now.Add(3*time.Minute))
 	if len(m.queue) != 1 {
 		t.Fatalf("want the problem reported once there is room, got %d messages", len(m.queue))
+	}
+}
+
+func TestRecoveryIsSeenWhileQueueIsFull(t *testing.T) {
+	w, _ := NewWebhook("http://127.0.0.1:1", Slack)
+	src := fakeSource{ct("web", unhealthy)}
+	m := New(src, w, time.Minute)
+	now := time.Now()
+	step := func(d time.Duration, reasons ...attention.Reason) {
+		now = now.Add(d)
+		src[0].Reasons = reasons
+		m.check(t.Context(), now)
+	}
+	step(0, unhealthy)
+	step(groupWait, unhealthy)
+	if len(m.queue) != 1 {
+		t.Fatalf("want the first failure reported, got %d messages", len(m.queue))
+	}
+	for len(m.queue) < queueSize {
+		m.queue <- Message{}
+	}
+	step(checkEvery)
+	step(2 * time.Minute) // recovered for longer than the cooldown
+	step(checkEvery, unhealthy)
+	for len(m.queue) > 0 {
+		<-m.queue
+	}
+	step(groupWait, unhealthy)
+	if len(m.queue) != 1 {
+		t.Fatalf("want the second failure reported, got %d messages", len(m.queue))
 	}
 }

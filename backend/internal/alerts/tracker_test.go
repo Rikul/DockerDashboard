@@ -24,14 +24,14 @@ func newSim(t *testing.T) *sim {
 // run takes snapshots of the same containers for d.
 func (s *sim) run(d time.Duration, cs ...Container) {
 	for end := s.now.Add(d); s.now.Before(end); s.now = s.now.Add(checkEvery) {
-		if lines := s.tr.snapshot(s.now, cs); len(lines) > 0 {
+		if lines := s.tr.snapshot(s.now, cs, true); len(lines) > 0 {
 			s.sent = append(s.sent, strings.Join(message("", lines).Lines, " | "))
 		}
 	}
 }
 
 func (s *sim) die(id string, code int) {
-	s.tr.event(s.now, events.Event{ID: id, Kind: events.Died, ExitCode: &code})
+	s.tr.event(s.now, events.Event{ID: id, Time: s.now, Kind: events.Died, ExitCode: &code})
 }
 
 // want checks the messages sent since the last call.
@@ -99,7 +99,7 @@ func TestCrashStaysDown(t *testing.T) {
 
 func TestOOMThenRestart(t *testing.T) {
 	s := newSim(t)
-	s.tr.event(s.now, events.Event{ID: "db", Kind: events.OOM})
+	s.tr.event(s.now, events.Event{ID: "db", Time: s.now, Kind: events.OOM})
 	s.die("db", 137)
 	s.run(time.Hour, ct("db"))
 	s.want("db: Died (out of memory), then started again")
@@ -107,7 +107,7 @@ func TestOOMThenRestart(t *testing.T) {
 
 func TestChildOOMAloneIsNotReported(t *testing.T) {
 	s := newSim(t)
-	s.tr.event(s.now, events.Event{ID: "db", Kind: events.OOM})
+	s.tr.event(s.now, events.Event{ID: "db", Time: s.now, Kind: events.OOM})
 	s.run(time.Hour, ct("db"))
 	s.want()
 	if len(s.tr.open) != 0 {
@@ -117,8 +117,17 @@ func TestChildOOMAloneIsNotReported(t *testing.T) {
 
 func TestOldOOMIsNotBlamedForALaterDeath(t *testing.T) {
 	s := newSim(t)
-	s.tr.event(s.now, events.Event{ID: "db", Kind: events.OOM})
+	s.tr.event(s.now, events.Event{ID: "db", Time: s.now, Kind: events.OOM})
 	s.run(time.Minute, ct("db"))
+	s.die("db", 2)
+	s.run(time.Minute, ct("db"))
+	s.want("db: Died (exit code 2), then started again")
+}
+
+func TestOOMIsMatchedByEventTime(t *testing.T) {
+	// Replayed after a reconnect: a minute apart, but arriving together.
+	s := newSim(t)
+	s.tr.event(s.now, events.Event{ID: "db", Time: s.now.Add(-time.Minute), Kind: events.OOM})
 	s.die("db", 2)
 	s.run(time.Minute, ct("db"))
 	s.want("db: Died (exit code 2), then started again")
@@ -174,7 +183,7 @@ func TestUrgency(t *testing.T) {
 		t.Error("a message is urgent when any line is")
 	}
 	tr := newTracker(0, time.Minute)
-	if l := tr.snapshot(time.Now(), []Container{ct("web", nearLimit)}); len(l) != 1 || l[0].Urgent {
+	if l := tr.snapshot(time.Now(), []Container{ct("web", nearLimit)}, true); len(l) != 1 || l[0].Urgent {
 		t.Errorf("memory near the limit should not be urgent: %+v", l)
 	}
 }

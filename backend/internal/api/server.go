@@ -37,7 +37,7 @@ type Server struct {
 
 	inspectMu    sync.Mutex
 	inspectCache map[string]inspectEntry
-	inspectGen   int // grows with each event, so an inspect begun before it isn't cached
+	inspectGen   map[string]int // events per container, so an inspect begun before one isn't cached
 
 	dfMu     sync.Mutex
 	dfCache  *docker.DiskUsage
@@ -67,12 +67,12 @@ type inspectEntry struct {
 // a listener.
 func New(cfg Config, dc *docker.Client, sc *stats.Collector, er *events.Recorder, reg *registry.Client) *Server {
 	streams, stop := context.WithCancel(context.Background())
-	s := &Server{cfg: cfg, docker: dc, stats: sc, events: er, registry: reg, inspectCache: map[string]inspectEntry{}, streams: streams, stopStreams: stop}
+	s := &Server{cfg: cfg, docker: dc, stats: sc, events: er, registry: reg, inspectCache: map[string]inspectEntry{}, inspectGen: map[string]int{}, streams: streams, stopStreams: stop}
 	// An event means the cached inspect (exit code, restart count) is out of date.
 	er.OnEvent(func(e events.Event) {
 		s.inspectMu.Lock()
 		delete(s.inspectCache, e.ID)
-		s.inspectGen++
+		s.inspectGen[e.ID]++
 		s.inspectMu.Unlock()
 	})
 	return s
