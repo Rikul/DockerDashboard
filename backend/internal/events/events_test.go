@@ -73,6 +73,21 @@ func TestTimeline(t *testing.T) {
 	}
 }
 
+func TestSurvivedStopSignalIsForgotten(t *testing.T) {
+	for _, tt := range []struct {
+		after time.Duration
+		want  string
+	}{{time.Minute, "started stopped(1)"}, {time.Hour, "started died(1)"}} {
+		r := New(nil)
+		r.record(ev("c", "start", 1))
+		r.record(ev("c", "kill", 2, "signal", "15"))
+		r.record(ev("c", "die", 2+int64(tt.after), "exitCode", "1"))
+		if got := summary(r.Timeline("c")); got != tt.want {
+			t.Errorf("died %v after the signal: got %q, want %q", tt.after, got, tt.want)
+		}
+	}
+}
+
 func TestTimelineIsBounded(t *testing.T) {
 	r := New(nil)
 	for i := range keepEvents + 50 {

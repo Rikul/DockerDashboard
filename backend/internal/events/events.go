@@ -39,8 +39,12 @@ const (
 	keepEvents     = 200  // per container
 	keepContainers = 1000 // the one quiet for longest is dropped first
 	backlog        = 24 * time.Hour
-	minBackoff     = time.Second
-	maxBackoff     = 30 * time.Second
+	// stopWindow is how long after a stop signal a death is put down to it. A
+	// container may handle the signal and carry on. When `docker stop` runs out
+	// of patience it sends another signal, which starts the window again.
+	stopWindow = 5 * time.Minute
+	minBackoff = time.Second
+	maxBackoff = 30 * time.Second
 )
 
 // actions are the daemon events needed to build a timeline. Asking for only
@@ -49,8 +53,8 @@ var actions = []string{"start", "kill", "die", "oom", "health_status", "destroy"
 
 type timeline struct {
 	events []Event // oldest first
-	// stopping is set once a stop or kill was requested, until the next start.
-	stopping bool
+	// stopping is when a stop or kill was last requested, until the next start.
+	stopping int64
 	last     int64 // time of the latest event
 }
 
@@ -162,11 +166,11 @@ func (r *Recorder) record(e docker.Event) (_ Event, ok bool) {
 	switch e.Action {
 	case "start":
 		ev.Kind = Started
-		t.stopping = false
+		t.stopping = 0
 	case "kill":
 		// Sent for `docker stop` and `docker kill`, before the container dies.
 		if endsProcess(e.Actor.Attributes["signal"]) {
-			t.stopping = true
+			t.stopping = e.TimeNano
 		}
 		return Event{}, false
 	case "die":
@@ -175,7 +179,7 @@ func (r *Recorder) record(e docker.Event) (_ Event, ok bool) {
 			ev.ExitCode = &code
 		}
 		switch {
-		case t.stopping:
+		case t.stopping > 0 && e.TimeNano-t.stopping <= int64(stopWindow):
 			ev.Kind = Stopped
 		case err == nil && attention.CleanExit(code):
 			ev.Kind = Exited
