@@ -35,7 +35,7 @@ function RangePicker({ live, value, onChange, label }: { live: string; value: nu
   );
 }
 
-/** The saved history of the containers that peaked highest. Give it a key per range, so a new range starts fresh. */
+/** The saved history of the containers with the highest averages. Give it a key per range, so a new range starts fresh. */
 function HistoryChart({ hours, metric }: { hours: number; metric: HistoryMetric }) {
   const { data, error } = usePoll(() => api.statsHistory(hours, metric), 60_000);
   return (
@@ -53,7 +53,7 @@ function HistoryChart({ hours, metric }: { hours: number; metric: HistoryMetric 
 }
 
 const historySub = (hours: number, what: string) =>
-  `Highest five by ${what}, removed ones included, ${hours > 24 ? '30' : '5'}-minute averages`;
+  `Highest five by ${hours > 24 ? '30' : '5'}-minute average ${what}, removed ones included`;
 
 export function OverviewPage({ system, containers, images, volumes, stats, go }: Props) {
   const { menu, viewers } = useContainerMenu(containers.refresh);
@@ -123,7 +123,7 @@ export function OverviewPage({ system, containers, images, volumes, stats, go }:
         <Card
           id="cpu-card"
           title="CPU"
-          sub={cpuHours ? `${historySub(cpuHours, 'peak CPU')}, % of one core` : `Busiest five containers, % of one core, sampled every ${stats.data?.interval_sec ?? 5} s`}
+          sub={cpuHours ? `${historySub(cpuHours, 'CPU')}, % of one core` : `Busiest five containers, % of one core, sampled every ${stats.data?.interval_sec ?? 5} s`}
           actions={<RangePicker live="1 hour" value={cpuHours} onChange={setCpuHours} label="CPU time range" />}
         >
           {cpuHours > 0 ? (
@@ -144,7 +144,7 @@ export function OverviewPage({ system, containers, images, volumes, stats, go }:
         <Card
           id="mem-card"
           title="Memory"
-          sub={memHours ? historySub(memHours, 'peak memory') : 'Running containers against their limit; red at 85% of the limit or more'}
+          sub={memHours ? historySub(memHours, 'memory') : 'Running containers against their limit; red at 85% of the limit or more'}
           actions={<RangePicker live="Now" value={memHours} onChange={setMemHours} label="Memory time range" />}
         >
           {memHours > 0 ? (

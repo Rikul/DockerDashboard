@@ -73,6 +73,7 @@ type row struct {
 // track is everything known about one container id.
 type track struct {
 	name   string // the latest one, so a rename carries the history along
+	seq    int    // when it was last seen, relative to other tracks
 	points []point
 }
 
@@ -86,6 +87,11 @@ type History struct {
 	tracks map[string]*track
 	open   map[string]*point // the bucket being filled, by container id
 	openAt int64
+	seq    int // counts up as tracks are seen
+
+	// Rows that could not be saved yet. Used only by save, which never runs
+	// concurrently.
+	unsaved []row
 }
 
 // OpenHistory loads the history saved in dir, creating dir if needed. With
@@ -170,6 +176,8 @@ func (h *History) add(id, name string, p point) {
 		h.tracks[id] = t
 	}
 	t.name = name
+	h.seq++
+	t.seq = h.seq
 	// A restart splits a bucket into two rows.
 	if n := len(t.points); n > 0 && t.points[n-1].start == p.start {
 		t.points[n-1].merge(p)
@@ -202,11 +210,13 @@ func (h *History) record(now time.Time, obs []observation) {
 		}
 		s := o.sample
 		p.merge(point{start, 1, s.CPUPct, s.CPUPct, float64(s.MemBytes), s.MemBytes, s.MemLimit})
-		if t := h.tracks[o.id]; t != nil {
-			t.name = o.name
-		} else {
-			h.tracks[o.id] = &track{name: o.name}
+		t := h.tracks[o.id]
+		if t == nil {
+			t = &track{}
+			h.tracks[o.id] = t
 		}
+		h.seq++
+		t.name, t.seq = o.name, h.seq
 	}
 	h.mu.Unlock()
 	h.save(now, rows)
@@ -223,14 +233,20 @@ func (h *History) flush(now time.Time) {
 // closeBucket moves the open bucket into the tracks, drops what is past
 // retention and returns the rows to save. h.mu must be held.
 func (h *History) closeBucket(now time.Time) []row {
-	rows := make([]row, 0, len(h.open))
-	for id, p := range h.open {
-		name := h.tracks[id].name
+	// Least recently seen first, here and so in the file, which keeps the
+	// order of containers that shared a name during the bucket.
+	ids := make([]string, 0, len(h.open))
+	for id := range h.open {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(a, b int) bool { return h.tracks[ids[a]].seq < h.tracks[ids[b]].seq })
+	rows := make([]row, 0, len(ids))
+	for _, id := range ids {
+		p, name := h.open[id], h.tracks[id].name
 		h.add(id, name, *p)
 		rows = append(rows, row{p.start, id, name, p.n, round2(p.cpuAvg), round2(p.cpuMax), uint64(p.memAvg), p.memMax, p.memLimit})
 	}
 	clear(h.open)
-	sort.Slice(rows, func(a, b int) bool { return rows[a].Name < rows[b].Name })
 
 	oldest := now.Add(-Retention - retentionSlack).Unix()
 	for id, t := range h.tracks {
@@ -247,28 +263,43 @@ func (h *History) closeBucket(now time.Time) []row {
 
 func round2(f float64) float64 { return float64(int64(f*100+0.5)) / 100 }
 
-// save appends rows, which all belong to one bucket, to that day's file. A
-// failure is logged and the rows stay available in memory.
+// save appends rows to the files of their days. Rows that can't be saved are
+// kept and tried again with the next bucket; until then they are in memory.
 func (h *History) save(now time.Time, rows []row) {
-	if h.dir == "" || len(rows) == 0 {
+	if h.dir == "" {
 		return
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf) // ends each row with a newline
-	for _, r := range rows {
-		if err := enc.Encode(r); err != nil {
-			slog.Warn("history: encode", "err", err)
+	oldest := now.Add(-Retention - retentionSlack).Unix()
+	byDay := map[string][]row{}
+	for _, r := range append(h.unsaved, rows...) {
+		if r.Start >= oldest {
+			day := time.Unix(r.Start, 0).UTC().Format(dayLayout)
+			byDay[day] = append(byDay[day], r)
 		}
 	}
-	day := time.Unix(rows[0].Start, 0).UTC().Format(dayLayout)
-	if err := appendLines(filepath.Join(h.dir, day+fileExt), buf.Bytes()); err != nil {
-		slog.Warn("history: could not save; these samples will be lost on restart", "err", err)
+	h.unsaved = nil
+	if len(byDay) == 0 {
+		return
+	}
+	for day, rows := range byDay {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf) // ends each row with a newline
+		for _, r := range rows {
+			if err := enc.Encode(r); err != nil {
+				slog.Warn("history: encode", "err", err)
+			}
+		}
+		if err := appendLines(filepath.Join(h.dir, day+fileExt), buf.Bytes()); err != nil {
+			slog.Warn("history: could not save; will try again", "err", err)
+			h.unsaved = append(h.unsaved, rows...)
+		}
 	}
 	h.removeOldFiles(now)
 }
 
 // appendLines appends b to a file, first ending a line that an earlier
 // interrupted write left incomplete.
+// If the write fails it is undone, so it can be retried without duplicates.
 func appendLines(path string, b []byte) (err error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
@@ -288,7 +319,9 @@ func appendLines(path string, b []byte) (err error) {
 			b = append([]byte{'\n'}, b...)
 		}
 	}
-	_, err = f.Write(b)
+	if _, err = f.Write(b); err != nil {
+		err = errors.Join(err, f.Truncate(size))
+	}
 	return err
 }
 
@@ -340,9 +373,9 @@ func (h *History) Query(since, now time.Time, step time.Duration, byMem bool, to
 	from, to := since.Unix()/sec*sec, now.Unix()
 
 	type merged struct {
-		id     string
-		latest int64
-		steps  map[int64]*point
+		id    string
+		seq   int
+		steps map[int64]*point
 	}
 	byName := map[string]*merged{}
 	h.mu.RLock()
@@ -356,8 +389,8 @@ func (h *History) Query(since, now time.Time, step time.Duration, byMem bool, to
 				m = &merged{steps: map[int64]*point{}}
 				byName[t.name] = m
 			}
-			if p.start >= m.latest {
-				m.id, m.latest = id, p.start
+			if t.seq > m.seq {
+				m.id, m.seq = id, t.seq
 			}
 			at := p.start / sec * sec
 			s := m.steps[at]

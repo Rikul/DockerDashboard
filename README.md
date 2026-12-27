@@ -77,7 +77,7 @@ All endpoints are under `/api` and return JSON.
 |---|---|---|
 | GET | `/session`, POST `/login`, `/logout` | Sign-in |
 | GET | `/system`, `/stats?minutes=60` | Host info, CPU and memory samples of the last hour |
-| GET | `/stats/history?hours=24&sort=cpu&top=5` | Averages and peaks for up to 168 hours, including removed containers. `sort` is `cpu` or `mem` |
+| GET | `/stats/history?hours=24&sort=cpu&top=5` | Averages and peaks for up to 168 hours, including removed containers. `sort` is `cpu` or `mem`, by highest average |
 | GET | `/containers`, `/containers/{id}` | List (with live CPU and memory), inspect |
 | GET | `/containers/{id}/logs?tail=200&follow=1&timestamps=0` | Server-Sent Events, one JSON line per event |
 | GET | `/containers/{id}/top` · `/containers/{id}/diff` | Processes (`docker top`; 409 unless running), file changes against the image (`docker diff`) |

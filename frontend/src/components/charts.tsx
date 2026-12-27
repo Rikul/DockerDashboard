@@ -71,9 +71,8 @@ export function UsageChart({
   const yUnits = scaleLinear([0, metric === 'cpu' ? Math.max(100, yTop) : Math.max(1, yTop / unit)], [0, 1]).nice();
   const yTicks = yUnits.ticks(4).map((v) => v * unit);
   const fmtY = (v: number) => (metric === 'cpu' ? `${v}%` : v === 0 ? '0' : fmtBytes(v));
-  const lastT = max(all, (p) => p.t);
   const gap = stepSec ? stepSec * 1500 : Infinity; // ms: one and a half steps
-  const ended = (d: (typeof data)[number]) => +(lastT ?? 0) - +(d.pts.at(-1)?.t ?? 0) > gap;
+  const ended = (d: (typeof data)[number]) => Date.now() - +(d.pts.at(-1)?.t ?? 0) > gap;
   const endValue = (d: (typeof data)[number]) => (ended(d) ? '' : fmt(d.pts.at(-1)?.v));
   const m = {
     t: 8,

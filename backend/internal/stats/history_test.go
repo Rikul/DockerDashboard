@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -191,5 +192,46 @@ func TestCollectorSavesHistoryWhenStopped(t *testing.T) {
 	}
 	if step, _ := c.LongHistory(Retention, false, 5); step != 30*time.Minute {
 		t.Fatalf("seven days in steps of %v", step)
+	}
+}
+
+func TestHistoryNamesTheNewestContainerWithinABucket(t *testing.T) {
+	for range 20 { // map order must not matter
+		dir := t.TempDir()
+		h := mustOpen(t, dir, histNow)
+		h.record(histNow, obs("old", "web", 1, 1))
+		h.record(histNow.Add(time.Minute), obs("new", "web", 1, 1))
+		if got := query(h, time.Hour, Bucket, histNow.Add(time.Minute)); got[0].ID != "new" {
+			t.Fatalf("got %q", got[0].ID)
+		}
+		h.flush(histNow.Add(time.Minute))
+		if got := query(mustOpen(t, dir, histNow), time.Hour, Bucket, histNow.Add(time.Minute)); got[0].ID != "new" {
+			t.Fatalf("after a restart: got %q", got[0].ID)
+		}
+	}
+}
+
+func TestHistoryRetriesFailedSave(t *testing.T) {
+	dir := t.TempDir()
+	h := mustOpen(t, dir, histNow)
+	// A directory in the file's place makes the write fail, even as root.
+	path := filepath.Join(dir, "2026-03-10.jsonl")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.record(histNow, obs("a", "web", 1, 1))
+	h.record(histNow.Add(Bucket), obs("a", "web", 2, 2)) // the first bucket fails
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	now := histNow.Add(2 * Bucket)
+	h.record(now, nil)
+	h.record(now.Add(Bucket), nil)
+	got := query(mustOpen(t, dir, now), time.Hour, Bucket, now)
+	if len(got) != 1 || len(got[0].Samples) != 2 || got[0].Samples[0].CPUPct != 1 {
+		t.Fatalf("want both buckets on disk once, got %+v", got)
+	}
+	if b, _ := os.ReadFile(path); strings.Count(string(b), "\n") != 2 {
+		t.Fatalf("rows were duplicated:\n%s", b)
 	}
 }
