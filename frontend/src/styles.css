@@ -208,6 +208,9 @@ select {
   gap: 12px;
   flex-wrap: wrap;
 }
+.card-head > :first-child {
+  flex: 1 1 14rem; /* wrap a long subtitle rather than push the actions down */
+}
 .card h2 {
   margin: 0;
   font-size: var(--fs-heading);
@@ -703,6 +706,10 @@ select {
 }
 
 /* ---- charts */
+.ranges {
+  display: flex;
+  gap: 6px;
+}
 .chart {
   position: relative;
 }

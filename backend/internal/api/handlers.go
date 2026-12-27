@@ -147,6 +147,25 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleStatsHistory serves the coarser history that goes back seven days.
+func (s *Server) handleStatsHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	maxHours := int(stats.Retention / time.Hour)
+	hours, _ := strconv.Atoi(q.Get("hours"))
+	if hours <= 0 {
+		hours = 24
+	}
+	top, _ := strconv.Atoi(q.Get("top"))
+	if top <= 0 {
+		top = 5
+	}
+	step, series := s.stats.LongHistory(time.Duration(min(hours, maxHours))*time.Hour, q.Get("sort") == "mem", min(top, 50))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"step_sec": step.Seconds(),
+		"series":   series,
+	})
+}
+
 // ---- containers
 
 // inspect returns cached inspect data; it is refreshed when the container's

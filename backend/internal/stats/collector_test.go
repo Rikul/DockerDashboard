@@ -27,6 +27,11 @@ func TestCPUPercent(t *testing.T) {
 	}
 }
 
+func memHistory() *History {
+	h, _ := OpenHistory("")
+	return h
+}
+
 type fakeSource struct{ n uint64 }
 
 // ListContainers runs once per tick, before the concurrent stats calls, so
@@ -51,7 +56,7 @@ func (f *fakeSource) ContainerStats(_ context.Context, id string) (docker.StatsJ
 }
 
 func TestCollectorHistory(t *testing.T) {
-	c := New(&fakeSource{}, time.Second, time.Minute)
+	c := New(&fakeSource{}, time.Second, time.Minute, memHistory())
 	for i := 0; i < 3; i++ {
 		c.tick(context.Background())
 	}
@@ -85,7 +90,7 @@ func (f *stoppingSource) ListContainers(ctx context.Context, all bool) ([]docker
 
 func TestHistoryLeavesOutStoppedContainers(t *testing.T) {
 	src := &stoppingSource{}
-	c := New(src, time.Second, time.Minute)
+	c := New(src, time.Second, time.Minute, memHistory())
 	for range 3 {
 		c.tick(context.Background())
 	}
@@ -111,7 +116,7 @@ func (f *flakyStatsSource) ContainerStats(ctx context.Context, id string) (docke
 
 func TestHistoryKeepsRunningContainerAfterFailedStatsRead(t *testing.T) {
 	src := &flakyStatsSource{}
-	c := New(src, time.Second, time.Minute)
+	c := New(src, time.Second, time.Minute, memHistory())
 	for range 3 {
 		c.tick(context.Background())
 	}
@@ -138,7 +143,7 @@ func (f *stateSource) ListContainers(ctx context.Context, all bool) ([]docker.Co
 func TestHistoryKeepsPausedAndRestartingContainers(t *testing.T) {
 	for _, state := range []string{"paused", "restarting"} {
 		src := &stateSource{}
-		c := New(src, time.Second, time.Minute)
+		c := New(src, time.Second, time.Minute, memHistory())
 		for range 3 {
 			c.tick(context.Background())
 		}

@@ -95,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 	// Host
 	mux.HandleFunc("GET /api/system", s.handleSystem)
 	mux.HandleFunc("GET /api/stats", s.handleStats)
+	mux.HandleFunc("GET /api/stats/history", s.handleStatsHistory)
 
 	// Containers
 	mux.HandleFunc("GET /api/containers", s.handleContainers)
