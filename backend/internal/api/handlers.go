@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rikul/DockerDashboard/backend/internal/alerts"
 	"github.com/Rikul/DockerDashboard/backend/internal/attention"
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
 	"github.com/Rikul/DockerDashboard/backend/internal/registry"
@@ -266,6 +267,29 @@ func (s *Server) containerViews(ctx context.Context) ([]ContainerView, error) {
 	s.inspectMu.Unlock()
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out, nil
+}
+
+// Attention lists every container with why it needs attention, exactly as
+// GET /api/containers reports it. It is the source for alerts.
+func (s *Server) Attention(ctx context.Context) ([]alerts.Container, error) {
+	views, err := s.containerViews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]alerts.Container, len(views))
+	for i, v := range views {
+		out[i] = alerts.Container{ID: v.ID, Name: v.Name, Reasons: v.Attention}
+	}
+	return out, nil
+}
+
+// HostName is the Docker host's name, or "" if it can't be read.
+func (s *Server) HostName(ctx context.Context) string {
+	info, err := s.docker.Info(ctx)
+	if err != nil {
+		return ""
+	}
+	return info.Name
 }
 
 var healthRe = regexp.MustCompile(`\((healthy|unhealthy|health: starting)\)`)

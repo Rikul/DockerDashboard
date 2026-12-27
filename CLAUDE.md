@@ -26,6 +26,7 @@ Single Go binary (standard library only, **no third-party Go modules** — keep 
 - `backend/internal/api` — `server.go` (Server struct, routing, middleware, caches for inspect/disk-usage, shutdown of log streams), `auth.go` (signed session cookie derived from the token, revocation list, per-client login throttling, CSRF header check), `handlers.go` (all endpoints).
 - `backend/internal/attention` — the only copy of the "needs attention" rules. `/api/containers` returns the resulting reasons (`attention`: kind + text); the frontend displays them and must not re-derive them.
 - `backend/internal/events` — follows the daemon's container events (reconnecting and resuming) and keeps an in-memory timeline per container ID. Listeners registered with `OnEvent` before `Run` get each event; the API uses one to drop stale inspect cache entries.
+- `backend/internal/alerts` — `tracker.go` decides what is worth a message (pure, takes the time as an argument), `webhook.go` formats and posts it, `alerts.go` runs both. It reads containers through `api.Server.Attention`, so alerts and the page agree. The webhook URL is a secret: keep it out of logs and errors.
 - `backend/internal/stats` — background sampler keeping ~1h of CPU/memory history in memory.
 - `backend/internal/registry` — Registry API v2 client (basic + bearer-token auth) for the Registry tab.
 - `backend/internal/web` — `//go:embed all:dist`. If `dist/` has only `.gitkeep`, `web.FS()` returns nil and only the API is served.

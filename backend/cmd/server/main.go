@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Rikul/DockerDashboard/backend/internal/alerts"
 	"github.com/Rikul/DockerDashboard/backend/internal/api"
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
 	"github.com/Rikul/DockerDashboard/backend/internal/events"
@@ -102,7 +103,42 @@ func printToken() error {
 	return nil
 }
 
+// alertWebhook reads where to send alerts; it is nil when none is set.
+func alertWebhook() (*alerts.Webhook, error) {
+	u := os.Getenv("ALERT_WEBHOOK_URL")
+	if u == "" {
+		return nil, nil
+	}
+	return alerts.NewWebhook(u, os.Getenv("ALERT_WEBHOOK_FORMAT"))
+}
+
+// testAlert implements the "test-alert" subcommand.
+func testAlert() error {
+	hook, err := alertWebhook()
+	if err != nil {
+		return err
+	}
+	if hook == nil {
+		return errors.New("ALERT_WEBHOOK_URL is not set")
+	}
+	if err := hook.Send(context.Background(), alerts.Message{
+		Title: "Docker Dashboard test",
+		Lines: []string{"Alerts from this dashboard will arrive here."},
+	}); err != nil {
+		return err
+	}
+	fmt.Printf("sent a test alert to %s (%s format)\n", hook.Host(), hook.Format())
+	return nil
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "test-alert" {
+		if err := testAlert(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "token" {
 		if err := printToken(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -169,6 +205,14 @@ func run() error {
 	if err != nil || interval < time.Second {
 		return errors.New("STATS_INTERVAL must be a duration of at least 1s, e.g. 5s")
 	}
+	hook, err := alertWebhook()
+	if err != nil {
+		return err
+	}
+	cooldown, err := time.ParseDuration(env("ALERT_COOLDOWN", "10m"))
+	if err != nil || cooldown < time.Minute {
+		return errors.New("ALERT_COOLDOWN must be a duration of at least 1m, e.g. 10m")
+	}
 	collector := stats.New(dc, interval, time.Hour)
 	recorder := events.New(dc)
 
@@ -182,6 +226,12 @@ func run() error {
 		slog.Warn("frontend not embedded; serving the API only (run `make build` or use the Vite dev server)")
 	}
 	srv := api.New(api.Config{Token: token, ReadOnly: readOnly, Static: static}, dc, collector, recorder, reg)
+	if hook != nil {
+		monitor := alerts.New(srv, hook, cooldown)
+		recorder.OnEvent(monitor.Event) // after the server's own, which drops stale inspect data
+		go monitor.Run(ctx)
+		slog.Info("alerts on", "to", hook.Host(), "format", hook.Format(), "cooldown", cooldown)
+	}
 	go recorder.Run(ctx)
 
 	httpSrv := &http.Server{
