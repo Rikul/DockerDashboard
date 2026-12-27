@@ -301,6 +301,21 @@ func (s *Server) handleContainerInspect(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, data)
 }
 
+// handleContainerEvents returns a container's timeline, newest first.
+func (s *Server) handleContainerEvents(w http.ResponseWriter, r *http.Request) {
+	// The inspect turns a name or short id into the full id, and answers 404
+	// for a container that doesn't exist.
+	c, err := s.docker.InspectContainer(r.Context(), r.PathValue("id"))
+	if err != nil {
+		dockerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"listening": s.events.Listening(),
+		"events":    s.events.Timeline(c.ID),
+	})
+}
+
 // handleContainerTop lists a running container's processes (docker top). The
 // daemon answers 409 when the container is not running.
 func (s *Server) handleContainerTop(w http.ResponseWriter, r *http.Request) {

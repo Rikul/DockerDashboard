@@ -50,6 +50,7 @@ services:
   #     NETWORKS: 1
   #     INFO: 1
   #     SYSTEM: 1
+  #     EVENTS: 1
   #     POST: 1
   #     DELETE: 1
   #     ALLOW_START: 1

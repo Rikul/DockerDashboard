@@ -12,6 +12,7 @@ import (
 
 	"github.com/Rikul/DockerDashboard/backend/internal/attention"
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
+	"github.com/Rikul/DockerDashboard/backend/internal/events"
 	"github.com/Rikul/DockerDashboard/backend/internal/registry"
 	"github.com/Rikul/DockerDashboard/backend/internal/stats"
 )
@@ -85,7 +86,7 @@ func TestContainersAttention(t *testing.T) {
 		"/containers/c4/json": map[string]any{"Id": "c4", "State": map[string]any{"Status": "running"}},
 		// c3 can't be inspected; what the list says still counts.
 	})
-	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute), nil)
+	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute), events.New(dc), nil)
 	w := httptest.NewRecorder()
 	s.handleContainers(w, httptest.NewRequest("GET", "/api/containers", nil))
 	var got []ContainerView
@@ -168,6 +169,23 @@ func TestNetworkInspect(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/networks/gone", nil))
+	if w.Code != 404 {
+		t.Fatalf("want the daemon's 404, got %d %s", w.Code, w.Body)
+	}
+}
+
+func TestContainerEvents(t *testing.T) {
+	dc := fakeDocker(t, map[string]any{"/containers/web/json": map[string]any{"Id": "c1"}})
+	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute), events.New(dc), nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/containers/{id}/events", s.handleContainerEvents)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/containers/web/events", nil))
+	if got := strings.TrimSpace(w.Body.String()); w.Code != 200 || got != `{"events":[],"listening":false}` {
+		t.Fatalf("got %d %s", w.Code, got)
+	}
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/containers/nope/events", nil))
 	if w.Code != 404 {
 		t.Fatalf("want the daemon's 404, got %d %s", w.Code, w.Body)
 	}

@@ -160,6 +160,20 @@ export interface ContainerTop {
   processes: string[][];
 }
 
+export type ContainerEventKind = 'started' | 'stopped' | 'exited' | 'died' | 'oom' | 'unhealthy' | 'healthy';
+
+export interface ContainerEvent {
+  time: string;
+  kind: ContainerEventKind;
+  exit_code?: number;
+}
+
+export interface ContainerEvents {
+  /** False while the server has no event stream from the daemon. */
+  listening: boolean;
+  events: ContainerEvent[]; // newest first
+}
+
 export type FsChangeKind = 'added' | 'modified' | 'deleted';
 
 export interface FsChange {

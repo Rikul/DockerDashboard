@@ -3,7 +3,7 @@
 A self-hosted web dashboard for one Docker host. It covers containers, images, volumes and networks, plus a private registry.
 
 - **Overview**: running and stopped containers, a list of what needs attention (restart loops, failing health checks, crashes, OOM kills, memory near its limit), disk use, reclaimable space, CPU over the last hour and memory against limits.
-- **Containers**: search, filter and sort. Start, stop, restart, pause, remove, rename (click the name), live logs (follow, filter, download), inspect, processes (top) and file changes (diff).
+- **Containers**: search, filter and sort. Start, stop, restart, pause, remove, rename (click the name), live logs (follow, filter, download), a timeline (started, died, killed for memory, turned unhealthy), inspect, processes (top) and file changes (diff).
 - **Images**: size, age, which are in use, unused and dangling. Pull, update a tag, remove, prune.
 - **Volumes**: size, which container mounts each one, anonymous vs named. Create, inspect (driver options with credentials redacted), delete, prune.
 - **Networks**: subnet, gateway, attached containers. Create, inspect, connect and disconnect containers, remove, prune.
@@ -78,6 +78,7 @@ All endpoints are under `/api` and return JSON.
 | GET | `/system`, `/stats?minutes=60` | Host info, CPU and memory history |
 | GET | `/containers`, `/containers/{id}` | List (with live CPU and memory), inspect |
 | GET | `/containers/{id}/logs?tail=200&follow=1&timestamps=0` | Server-Sent Events, one JSON line per event |
+| GET | `/containers/{id}/events` | Timeline, newest first. Kept in memory: the last 200 events per container |
 | GET | `/containers/{id}/top` · `/containers/{id}/diff` | Processes (`docker top`; 409 unless running), file changes against the image (`docker diff`) |
 | POST | `/containers/{id}/{start,stop,restart,pause,unpause,kill}` | Lifecycle |
 | POST | `/containers/{id}/rename` `{"name"}` | Rename |
@@ -94,6 +95,7 @@ backend/
   cmd/server/          entry point and configuration
   internal/docker/     Engine API client over the Unix socket (+ log demultiplexing)
   internal/stats/      CPU/memory sampler with an hour of history
+  internal/events/     Docker event listener with a timeline per container
   internal/attention/  rules for which containers need attention
   internal/registry/   Registry API v2 client (catalog, tags, manifests, delete)
   internal/api/        HTTP handlers, auth, SSE log streaming

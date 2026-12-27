@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
+	"github.com/Rikul/DockerDashboard/backend/internal/events"
 	"github.com/Rikul/DockerDashboard/backend/internal/registry"
 	"github.com/Rikul/DockerDashboard/backend/internal/stats"
 )
@@ -31,6 +32,7 @@ type Server struct {
 	cfg      Config
 	docker   *docker.Client
 	stats    *stats.Collector
+	events   *events.Recorder
 	registry *registry.Client // nil when no registry is configured
 
 	inspectMu    sync.Mutex
@@ -60,10 +62,18 @@ type inspectEntry struct {
 	data  docker.ContainerJSON
 }
 
-// New wires a server. reg may be nil.
-func New(cfg Config, dc *docker.Client, sc *stats.Collector, reg *registry.Client) *Server {
+// New wires a server. reg may be nil. Call it before er.Run, as it registers
+// a listener.
+func New(cfg Config, dc *docker.Client, sc *stats.Collector, er *events.Recorder, reg *registry.Client) *Server {
 	streams, stop := context.WithCancel(context.Background())
-	return &Server{cfg: cfg, docker: dc, stats: sc, registry: reg, inspectCache: map[string]inspectEntry{}, streams: streams, stopStreams: stop}
+	s := &Server{cfg: cfg, docker: dc, stats: sc, events: er, registry: reg, inspectCache: map[string]inspectEntry{}, streams: streams, stopStreams: stop}
+	// An event means the cached inspect (exit code, restart count) is out of date.
+	er.OnEvent(func(e events.Event) {
+		s.inspectMu.Lock()
+		delete(s.inspectCache, e.ID)
+		s.inspectMu.Unlock()
+	})
+	return s
 }
 
 // StopStreams ends open log streams. Call it when shutdown begins, so
@@ -100,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/containers", s.handleContainers)
 	mux.HandleFunc("GET /api/containers/{id}", s.handleContainerInspect)
 	mux.HandleFunc("GET /api/containers/{id}/logs", s.handleContainerLogs)
+	mux.HandleFunc("GET /api/containers/{id}/events", s.handleContainerEvents)
 	mux.HandleFunc("GET /api/containers/{id}/top", s.handleContainerTop)
 	mux.HandleFunc("GET /api/containers/{id}/diff", s.handleContainerDiff)
 	mux.HandleFunc("POST /api/containers/{id}/rename", s.handleContainerRename)

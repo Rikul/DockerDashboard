@@ -21,6 +21,7 @@ import (
 
 	"github.com/Rikul/DockerDashboard/backend/internal/api"
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
+	"github.com/Rikul/DockerDashboard/backend/internal/events"
 	"github.com/Rikul/DockerDashboard/backend/internal/registry"
 	"github.com/Rikul/DockerDashboard/backend/internal/stats"
 	"github.com/Rikul/DockerDashboard/backend/internal/web"
@@ -169,6 +170,7 @@ func run() error {
 		return errors.New("STATS_INTERVAL must be a duration of at least 1s, e.g. 5s")
 	}
 	collector := stats.New(dc, interval, time.Hour)
+	recorder := events.New(dc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -179,7 +181,8 @@ func run() error {
 	if static == nil {
 		slog.Warn("frontend not embedded; serving the API only (run `make build` or use the Vite dev server)")
 	}
-	srv := api.New(api.Config{Token: token, ReadOnly: readOnly, Static: static}, dc, collector, reg)
+	srv := api.New(api.Config{Token: token, ReadOnly: readOnly, Static: static}, dc, collector, recorder, reg)
+	go recorder.Run(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              *addr,

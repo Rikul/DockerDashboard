@@ -1,5 +1,6 @@
 import type {
   Container,
+  ContainerEvents,
   ContainerTop,
   FsChange,
   Image,
@@ -65,6 +66,7 @@ export const api = {
   removeContainer: (id: string, force = false, volumes = false) =>
     request<{ status: string }>('DELETE', `/api/containers/${enc(id)}?force=${force}&volumes=${volumes}`),
   containerTop: (id: string) => request<ContainerTop>('GET', `/api/containers/${enc(id)}/top`),
+  containerEvents: (id: string) => request<ContainerEvents>('GET', `/api/containers/${enc(id)}/events`),
   containerDiff: (id: string) => request<FsChange[]>('GET', `/api/containers/${enc(id)}/diff`),
   renameContainer: (id: string, name: string) =>
     request<{ status: string; name: string }>('POST', `/api/containers/${enc(id)}/rename`, { name }),
