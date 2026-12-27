@@ -7,7 +7,7 @@ import { DiffViewer, TopViewer } from '../components/ContainerViews';
 import { InspectViewer, LogViewer } from '../components/LogViewer';
 import { Icon } from '../components/icons';
 import { Badge, Bar, Button, Card, ErrorLine, Skeleton } from '../components/ui';
-import { attentionReason, containerStatus, fmtBytes, fmtDuration, fmtPct, fmtPort, shortHashes } from '../format';
+import { attentionReason, containerStatus, fmtBytes, fmtDuration, fmtPct, fmtPort, nearMemLimit, shortHashes } from '../format';
 import type { Poll } from '../hooks';
 import type { Container } from '../types';
 
@@ -259,7 +259,7 @@ export function ContainersPage({ poll, filter, onFilter }: { poll: Poll<Containe
         if (c.mem_bytes == null) return <span className="muted">—</span>;
         if (!c.mem_limit_set || !c.mem_limit) return <span className="small">{fmtBytes(c.mem_bytes)}</span>;
         const frac = c.mem_bytes / c.mem_limit;
-        return <Bar frac={frac} label={`${fmtBytes(c.mem_bytes)} / ${fmtBytes(c.mem_limit)}`} tone={frac >= 0.85 ? 'bad' : 'accent2'} />;
+        return <Bar frac={frac} label={`${fmtBytes(c.mem_bytes)} / ${fmtBytes(c.mem_limit)}`} tone={nearMemLimit(c) ? 'bad' : 'accent2'} />;
       },
     },
     {

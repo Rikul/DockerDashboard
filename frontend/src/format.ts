@@ -1,4 +1,4 @@
-import type { Container, Image, Port, Volume } from './types';
+import type { AttentionKind, Container, Image, Port, Volume } from './types';
 
 export function fmtBytes(n: number | undefined | null): string {
   if (n == null || n < 0 || !Number.isFinite(n)) return '—';
@@ -44,22 +44,13 @@ export function fmtPort(p: Port): string {
   return p.public_port ? `${p.public_port}→${p.private_port}/${p.type}` : `${p.private_port}/${p.type}`;
 }
 
-// Exit codes from `docker stop` (SIGTERM, SIGINT) are a normal shutdown.
-const cleanExit = new Set([0, 130, 143]);
+const needs = (c: Container, ...kinds: AttentionKind[]) => c.attention?.some((r) => kinds.includes(r.kind)) ?? false;
 
-/** Why a container needs attention, or null if it doesn't. */
-export function attentionReason(c: Container): string | null {
-  const reasons: string[] = [];
-  if (c.state === 'restarting') reasons.push(`Restart loop (${c.restart_count} restarts)`);
-  if (c.state === 'dead') reasons.push('Dead: the daemon could not stop or remove it');
-  if (c.health === 'unhealthy') reasons.push('Health check failing');
-  if (c.oom_killed) reasons.push('Killed: out of memory');
-  else if ((c.state === 'exited') && c.exit_code != null && !cleanExit.has(c.exit_code))
-    reasons.push(`Exited with code ${c.exit_code}${c.exit_code === 137 ? ' (killed)' : ''}`);
-  if (c.state === 'running' && c.mem_limit_set && c.mem_bytes != null && c.mem_limit)
-    if (c.mem_bytes / c.mem_limit >= 0.85) reasons.push(`Memory at ${Math.round((c.mem_bytes / c.mem_limit) * 100)}% of limit`);
-  return reasons.length ? reasons.join(' · ') : null;
-}
+/** Why a container needs attention, or null if it doesn't. The server decides (backend/internal/attention). */
+export const attentionReason = (c: Container): string | null => c.attention?.map((r) => r.text).join(' · ') || null;
+
+/** Near its memory limit, by the server's threshold. */
+export const nearMemLimit = (c: Container) => needs(c, 'memory');
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'muted';
 
@@ -74,8 +65,7 @@ export function containerStatus(c: Container): [Tone, string] {
   if (c.state === 'dead') return ['bad', 'Dead'];
   if (c.state === 'created') return ['muted', 'Created'];
   if (c.state === 'exited') {
-    const code = c.exit_code ?? 0;
-    return [cleanExit.has(code) && !c.oom_killed ? 'muted' : 'bad', `Exited (${code})`];
+    return [needs(c, 'crashed', 'oom') ? 'bad' : 'muted', `Exited (${c.exit_code ?? 0})`];
   }
   return ['muted', c.state];
 }

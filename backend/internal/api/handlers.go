@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rikul/DockerDashboard/backend/internal/attention"
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
 	"github.com/Rikul/DockerDashboard/backend/internal/registry"
 	"github.com/Rikul/DockerDashboard/backend/internal/stats"
@@ -60,6 +61,19 @@ type ContainerView struct {
 	MemBytes      *uint64     `json:"mem_bytes,omitempty"`
 	MemLimit      *uint64     `json:"mem_limit,omitempty"`
 	MemLimitSet   bool        `json:"mem_limit_set"` // false: limit is the host's memory
+
+	Attention []attention.Reason `json:"attention,omitempty"` // why it needs attention, if it does
+}
+
+func (v ContainerView) checkAttention() []attention.Reason {
+	c := attention.Container{
+		State: v.State, Health: v.Health, OOMKilled: v.OOMKilled, ExitCode: v.ExitCode,
+		RestartCount: v.RestartCount, MemBytes: v.MemBytes, MemLimitSet: v.MemLimitSet,
+	}
+	if v.MemLimit != nil {
+		c.MemLimit = *v.MemLimit
+	}
+	return attention.Check(c)
 }
 
 type ImageView struct {
@@ -239,6 +253,9 @@ func (s *Server) containerViews(ctx context.Context) ([]ContainerView, error) {
 		}()
 	}
 	wg.Wait()
+	for i := range out {
+		out[i].Attention = out[i].checkAttention()
+	}
 	// Drop cache entries for containers that are gone.
 	s.inspectMu.Lock()
 	for id := range s.inspectCache {

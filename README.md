@@ -94,6 +94,7 @@ backend/
   cmd/server/          entry point and configuration
   internal/docker/     Engine API client over the Unix socket (+ log demultiplexing)
   internal/stats/      CPU/memory sampler with an hour of history
+  internal/attention/  rules for which containers need attention
   internal/registry/   Registry API v2 client (catalog, tags, manifests, delete)
   internal/api/        HTTP handlers, auth, SSE log streaming
   internal/web/        embeds the built frontend

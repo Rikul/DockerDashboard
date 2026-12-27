@@ -24,6 +24,7 @@ Single Go binary (standard library only, **no third-party Go modules** — keep 
 - `backend/cmd/server/main.go` — config/env parsing and wiring.
 - `backend/internal/docker` — hand-rolled Docker Engine API client over unix socket or TCP (`client.go`), log stream demuxing (`logs.go`), and the subset of API types used (`types.go`).
 - `backend/internal/api` — `server.go` (Server struct, routing, middleware, caches for inspect/disk-usage, shutdown of log streams), `auth.go` (signed session cookie derived from the token, revocation list, per-client login throttling, CSRF header check), `handlers.go` (all endpoints).
+- `backend/internal/attention` — the only copy of the "needs attention" rules. `/api/containers` returns the resulting reasons (`attention`: kind + text); the frontend displays them and must not re-derive them.
 - `backend/internal/stats` — background sampler keeping ~1h of CPU/memory history in memory.
 - `backend/internal/registry` — Registry API v2 client (basic + bearer-token auth) for the Registry tab.
 - `backend/internal/web` — `//go:embed all:dist`. If `dist/` has only `.gitkeep`, `web.FS()` returns nil and only the API is served.
