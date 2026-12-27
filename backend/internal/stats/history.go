@@ -148,6 +148,8 @@ func (h *History) load(path string, now time.Time) error {
 	}
 	oldest := now.Add(-Retention - retentionSlack).Unix()
 	bad := 0
+	// A save that failed after writing is retried, which repeats its rows.
+	seen := map[row]bool{}
 	for _, line := range bytes.Split(b, []byte{'\n'}) {
 		if len(line) == 0 {
 			continue
@@ -158,9 +160,10 @@ func (h *History) load(path string, now time.Time) error {
 			bad++
 			continue
 		}
-		if r.Start < oldest {
+		if r.Start < oldest || seen[r] {
 			continue
 		}
+		seen[r] = true
 		h.add(r.ID, r.Name, point{r.Start, r.N, r.CPUAvg, r.CPUMax, float64(r.MemAvg), r.MemMax, r.MemLimit})
 	}
 	if bad > 0 {
@@ -300,7 +303,8 @@ func (h *History) save(now time.Time, rows []row) {
 
 // appendLines appends b to a file, first ending a line that an earlier
 // interrupted write left incomplete.
-// If the write fails it is undone, so it can be retried without duplicates.
+// If the write fails it is undone where possible, so it can be retried; load
+// ignores rows that end up in the file twice.
 func appendLines(path string, b []byte) (err error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {

@@ -234,3 +234,23 @@ func TestHistoryRetriesFailedSave(t *testing.T) {
 		t.Fatalf("rows were duplicated:\n%s", b)
 	}
 }
+
+func TestHistoryIgnoresRepeatedRows(t *testing.T) {
+	dir := t.TempDir()
+	h := mustOpen(t, dir, histNow)
+	h.record(histNow, obs("a", "web", 10, 100))
+	h.flush(histNow)
+	path := filepath.Join(dir, "2026-03-10.jsonl")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appendLines(path, b); err != nil { // as if retried after a failed close
+		t.Fatal(err)
+	}
+	h = mustOpen(t, dir, histNow)
+	h.record(histNow, obs("a", "web", 40, 100))
+	if got := query(h, time.Hour, Bucket, histNow); got[0].Samples[0].CPUPct != 25 {
+		t.Fatalf("the repeated row was counted twice: %+v", got[0].Samples)
+	}
+}
