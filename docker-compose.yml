@@ -23,6 +23,8 @@ services:
     environment:
       # Generated on first start and saved here (see the top of this file).
       DASHBOARD_TOKEN_FILE: /data/token
+      # Seven days of CPU and memory history, as plain files.
+      HISTORY_DIR: /data/history
       # Read-only by default; change to "false" to allow changes.
       READ_ONLY: "true"
       # Optional private registry for the Registry tab:

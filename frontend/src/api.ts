@@ -3,6 +3,8 @@ import type {
   ContainerEvents,
   ContainerTop,
   FsChange,
+  HistoryMetric,
+  HistoryResponse,
   Image,
   Network,
   PruneReport,
@@ -58,6 +60,7 @@ export const api = {
 
   system: () => request<SystemInfo>('GET', '/api/system'),
   stats: (minutes = 60) => request<StatsResponse>('GET', `/api/stats?minutes=${minutes}`),
+  statsHistory: (hours: number, sort: HistoryMetric) => request<HistoryResponse>('GET', `/api/stats/history?hours=${hours}&sort=${sort}`),
 
   containers: () => request<Container[]>('GET', '/api/containers'),
   inspectContainer: (id: string) => request<unknown>('GET', `/api/containers/${enc(id)}`),

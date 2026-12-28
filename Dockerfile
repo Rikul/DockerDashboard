@@ -16,7 +16,7 @@ RUN go mod download
 COPY backend/ ./
 COPY --from=web /src/backend/internal/web/dist ./internal/web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/docker-dashboard ./cmd/server
-# Empty /data for the generated sign-in token, writable as root or as the
+# Empty /data for the generated sign-in token and usage history, writable as root or as the
 # distroless nonroot user (a new named volume copies this ownership).
 RUN mkdir -p /out/data
 

@@ -2,7 +2,7 @@
 
 A self-hosted web dashboard for one Docker host. It covers containers, images, volumes and networks, plus a private registry.
 
-- **Overview**: running and stopped containers, a list of what needs attention (restart loops, failing health checks, crashes, OOM kills, memory near its limit), disk use, reclaimable space, CPU over the last hour and memory against limits.
+- **Overview**: running and stopped containers, a list of what needs attention (restart loops, failing health checks, crashes, OOM kills, memory near its limit), disk use, reclaimable space, memory against limits, and CPU and memory over the last seven days.
 - **Alerts**: a message to ntfy, Slack or Discord when a container starts to need attention, even with the page closed.
 - **Containers**: search, filter and sort. Start, stop, restart, pause, remove, rename (click the name), live logs (follow, filter, download), a timeline (started, died, killed for memory, turned unhealthy), inspect, processes (top) and file changes (diff).
 - **Images**: size, age, which are in use, unused and dangling. Pull, update a tag, remove, prune.
@@ -40,7 +40,7 @@ Check it with `docker compose exec dashboard /docker-dashboard test-alert`.
 - A problem is reported 10 to 20 seconds after it starts. Containers that fail together share one message, and a problem that has passed by then is skipped, unless the container died and came back.
 - A restart loop is one message, not one per restart. You hear about the same container again only if it gets worse (it dies once, keeps dying, then stays down), if something else goes wrong with it, or if the problem comes back after being gone for `ALERT_COOLDOWN`.
 - Open problems aren't saved, so restarting the dashboard reports the ones that still exist again, in one message.
-- Failed deliveries are retried until they get through, unless the service refuses them (HTTP 4xx), which is logged. The address is a secret and is never logged.
+- Failed deliveries are retried until they get through, unless the service refuses them (HTTP 4xx other than 408 and 429), which is logged. The address is a secret and is never logged.
 
 ## Development
 
@@ -63,7 +63,8 @@ Running the backend on its own without building the frontend first serves the AP
 | `READ_ONLY` | `true` | Refuses every change; viewing and logs still work. Set `false` to allow changes. |
 | `LISTEN_ADDR` | `:8080` | Address the server listens on. |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix://…` or `tcp://host:2375`. TLS to the daemon isn't supported yet. |
-| `STATS_INTERVAL` | `5s` | How often CPU and memory are sampled. One hour of history is kept in memory. |
+| `STATS_INTERVAL` | `5s` | How often CPU and memory are sampled. One hour of samples is kept in memory. |
+| `HISTORY_DIR` | `/data/history` in compose | Where seven days of CPU and memory history are saved, as 5-minute averages and peaks. One JSON-lines file per UTC day, about 60 KB per running container; older files are deleted. When empty, or if the directory can't be written, the history is kept in memory and lost on restart. |
 | `ALERT_WEBHOOK_URL` | | Where to send [alerts](#alerts). Empty turns them off. |
 | `ALERT_WEBHOOK_FORMAT` | from the host | `ntfy`, `slack` or `discord`. Needed when the host isn't ntfy.sh, Slack or Discord. |
 | `ALERT_COOLDOWN` | `10m` | How long a problem must be gone before it is reported as new, at least `1m`. |
@@ -98,7 +99,8 @@ All endpoints are under `/api` and return JSON.
 | Method | Path | |
 |---|---|---|
 | GET | `/session`, POST `/login`, `/logout` | Sign-in |
-| GET | `/system`, `/stats?minutes=60` | Host info, CPU and memory history |
+| GET | `/system`, `/stats?minutes=60` | Host info, CPU and memory samples of the last hour |
+| GET | `/stats/history?hours=24&sort=cpu&top=5` | Averages and peaks for up to 168 hours, including removed containers. `sort` is `cpu` or `mem`, by highest average |
 | GET | `/containers`, `/containers/{id}` | List (with live CPU and memory), inspect |
 | GET | `/containers/{id}/logs?tail=200&follow=1&timestamps=0` | Server-Sent Events, one JSON line per event |
 | GET | `/containers/{id}/events` | Timeline, newest first. Kept in memory: the last 200 events per container |
@@ -117,7 +119,7 @@ All endpoints are under `/api` and return JSON.
 backend/
   cmd/server/          entry point and configuration
   internal/docker/     Engine API client over the Unix socket (+ log demultiplexing)
-  internal/stats/      CPU/memory sampler with an hour of history
+  internal/stats/      CPU/memory sampler, an hour in memory and seven days on disk
   internal/events/     Docker event listener with a timeline per container
   internal/attention/  rules for which containers need attention
   internal/alerts/     webhook alerts: grouping, formats, delivery

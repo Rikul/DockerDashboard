@@ -86,7 +86,7 @@ func TestContainersAttention(t *testing.T) {
 		"/containers/c4/json": map[string]any{"Id": "c4", "State": map[string]any{"Status": "running"}},
 		// c3 can't be inspected; what the list says still counts.
 	})
-	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute), events.New(dc), nil)
+	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute, nil), events.New(dc), nil)
 	w := httptest.NewRecorder()
 	s.handleContainers(w, httptest.NewRequest("GET", "/api/containers", nil))
 	var got []ContainerView
@@ -176,7 +176,7 @@ func TestNetworkInspect(t *testing.T) {
 
 func TestContainerEvents(t *testing.T) {
 	dc := fakeDocker(t, map[string]any{"/containers/web/json": map[string]any{"Id": "c1"}})
-	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute), events.New(dc), nil)
+	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute, nil), events.New(dc), nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/containers/{id}/events", s.handleContainerEvents)
 	w := httptest.NewRecorder()

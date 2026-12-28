@@ -131,6 +131,19 @@ func testAlert() error {
 	return nil
 }
 
+// openHistory opens the seven-day usage history in dir. It is not worth
+// refusing to start over, so if dir can't be used it is kept in memory.
+func openHistory(dir string) *stats.History {
+	h, err := stats.OpenHistory(dir)
+	if err != nil {
+		slog.Warn("usage history can't be saved and will be lost on restart; check HISTORY_DIR", "dir", dir, "err", err)
+		h, _ = stats.OpenHistory("") // in memory: never fails
+	} else if dir == "" {
+		slog.Info("usage history is kept in memory only; set HISTORY_DIR to keep it across restarts")
+	}
+	return h
+}
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "test-alert" {
 		if err := testAlert(); err != nil {
@@ -213,12 +226,16 @@ func run() error {
 	if err != nil || cooldown < time.Minute {
 		return errors.New("ALERT_COOLDOWN must be a duration of at least 1m, e.g. 10m")
 	}
-	collector := stats.New(dc, interval, time.Hour)
+	collector := stats.New(dc, interval, time.Hour, openHistory(os.Getenv("HISTORY_DIR")))
 	recorder := events.New(dc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go collector.Run(ctx)
+	collected := make(chan struct{})
+	go func() {
+		defer close(collected)
+		collector.Run(ctx)
+	}()
 
 	readOnly := envBool("READ_ONLY", true)
 	static := web.FS()
@@ -258,7 +275,13 @@ func run() error {
 	// Docker's default stop grace period is 10s, so finish within it.
 	shutCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	if err := httpSrv.Shutdown(shutCtx); err != nil {
+	err = httpSrv.Shutdown(shutCtx)
+	// The collector stopped sampling when ctx ended; let it finish saving.
+	select {
+	case <-collected:
+	case <-shutCtx.Done():
+	}
+	if err != nil {
 		// Cut off what is left, but still exit non-zero so the dirty
 		// shutdown is visible to whatever supervises the process.
 		_ = httpSrv.Close()

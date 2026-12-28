@@ -127,6 +127,19 @@ export interface StatsResponse {
   series: StatsSeries[];
 }
 
+/** One step of the long-term history: averages, with the highest single sample. */
+export interface HistoryPoint extends StatsSample {
+  cpu_max: number;
+  mem_max: number;
+}
+
+export interface HistoryResponse {
+  step_sec: number;
+  series: { id: string; name: string; samples: HistoryPoint[] }[];
+}
+
+export type HistoryMetric = 'cpu' | 'mem';
+
 export interface RegistryTag {
   ref: string;
   repository: string;

@@ -1,5 +1,6 @@
 // Package stats samples CPU and memory for running containers on an
-// interval and keeps a rolling history in memory.
+// interval. It keeps recent samples in memory and a longer, coarser history
+// that can be saved to disk.
 package stats
 
 import (
@@ -39,6 +40,7 @@ type Collector struct {
 	src      Source
 	interval time.Duration
 	keep     int // samples kept per container
+	history  *History
 
 	mu       sync.RWMutex
 	byID     map[string]*series
@@ -46,8 +48,9 @@ type Collector struct {
 	notify   map[chan struct{}]struct{}
 }
 
-// New makes a collector sampling every interval and keeping window of history.
-func New(src Source, interval, window time.Duration) *Collector {
+// New makes a collector sampling every interval and keeping window of samples
+// in memory. Every sample also goes into history.
+func New(src Source, interval, window time.Duration, history *History) *Collector {
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
@@ -55,16 +58,33 @@ func New(src Source, interval, window time.Duration) *Collector {
 	if keep < 2 {
 		keep = 2
 	}
-	return &Collector{src: src, interval: interval, keep: keep, byID: map[string]*series{}, notify: map[chan struct{}]struct{}{}}
+	return &Collector{src: src, interval: interval, keep: keep, history: history, byID: map[string]*series{}, notify: map[chan struct{}]struct{}{}}
 }
 
 // Interval is the sampling period.
 func (c *Collector) Interval() time.Duration { return c.interval }
 
-// Run samples until ctx is cancelled.
+// LongHistory returns the top containers over the last period, at a
+// resolution that suits a chart, and that resolution. See History.Query.
+func (c *Collector) LongHistory(period time.Duration, byMem bool, top int) (time.Duration, []HistorySeries) {
+	step := Bucket
+	switch {
+	case period > 72*time.Hour:
+		step = 30 * time.Minute
+	case period > 24*time.Hour:
+		step = 15 * time.Minute
+	}
+	// With a slow sampling interval a shorter step would have empty steps.
+	step = roundStep(max(step, c.interval))
+	now := time.Now()
+	return step, c.history.Query(now.Add(-period), now, step, byMem, top)
+}
+
+// Run samples until ctx is cancelled, then saves the unfinished history bucket.
 func (c *Collector) Run(ctx context.Context) {
 	t := time.NewTicker(c.interval)
 	defer t.Stop()
+	defer func() { c.history.flush(time.Now()) }()
 	for {
 		c.tick(ctx)
 		select {
@@ -115,6 +135,7 @@ func (c *Collector) tick(ctx context.Context) {
 	}
 	wg.Wait()
 
+	var obs []observation
 	c.mu.Lock()
 	c.lastTick = now
 	// Membership comes from the list (which leaves out stopped containers),
@@ -134,12 +155,14 @@ func (c *Collector) tick(ctx context.Context) {
 		s.name, s.seen = r.name, now
 		st := r.st
 		if s.prev != nil {
-			s.samples = append(s.samples, Sample{
+			smp := Sample{
 				Time:     now,
 				CPUPct:   CPUPercent(*s.prev, st),
 				MemBytes: st.MemoryUsed(),
 				MemLimit: st.MemoryStats.Limit,
-			})
+			}
+			s.samples = append(s.samples, smp)
+			obs = append(obs, observation{r.id, r.name, smp})
 			if len(s.samples) > c.keep {
 				s.samples = s.samples[len(s.samples)-c.keep:]
 			}
@@ -159,6 +182,7 @@ func (c *Collector) tick(ctx context.Context) {
 		}
 	}
 	c.mu.Unlock()
+	c.history.record(now, obs)
 }
 
 // CPUPercent computes usage between two samples as % of one core.
