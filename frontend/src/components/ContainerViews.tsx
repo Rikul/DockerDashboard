@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import type { ContainerTop, FsChange, FsChangeKind } from '../types';
-import { Modal } from './ui';
+import { fmtAgo, type Tone } from '../format';
+import { usePoll } from '../hooks';
+import type { ContainerEvent, ContainerEventKind, ContainerTop, FsChange, FsChangeKind } from '../types';
+import { Badge, ErrorLine, Modal, Skeleton } from './ui';
 
 /** How often the process list reloads while Auto-refresh is on. */
 const TOP_REFRESH_MS = 3000;
@@ -113,6 +115,51 @@ export function TopViewer({ id, name, onClose }: { id: string; name: string; onC
       <p className="sub">
         {rows.length.toLocaleString()} processes{filter && data ? ` matching (of ${data.processes.length.toLocaleString()})` : ''} · as listed by the host’s ps
       </p>
+    </Modal>
+  );
+}
+
+const EVENT: Record<ContainerEventKind, [Tone, string]> = {
+  started: ['ok', 'Started'],
+  stopped: ['muted', 'Stopped on request'],
+  exited: ['muted', 'Finished'],
+  died: ['bad', 'Died'],
+  oom: ['bad', 'Out of memory: a process was killed'],
+  unhealthy: ['bad', 'Turned unhealthy'],
+  healthy: ['ok', 'Healthy'],
+};
+
+function eventText(e: ContainerEvent): string {
+  const label = EVENT[e.kind][1];
+  return e.exit_code == null ? label : `${label} (exit code ${e.exit_code})`;
+}
+
+const EVENT_TIME = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+/** What happened to a container, newest first. */
+export function TimelineViewer({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+  const { data, error } = usePoll(() => api.containerEvents(id), 5000);
+  return (
+    <Modal title={`Timeline · ${name}`} onClose={onClose}>
+      {error && <ErrorLine>Couldn’t load the timeline: {error}</ErrorLine>}
+      {data && !data.listening && <ErrorLine>The server isn’t receiving Docker events right now, so recent ones may be missing.</ErrorLine>}
+      {!data ? (
+        !error && <Skeleton />
+      ) : data.events.length === 0 ? (
+        <p className="muted">No events recorded for this container yet.</p>
+      ) : (
+        <ol className="timeline">
+          {data.events.map((e, i) => (
+            <li key={data.events.length - i}>
+              <Badge tone={EVENT[e.kind][0]}>{eventText(e)}</Badge>
+              <time className="muted small" dateTime={e.time} title={fmtAgo(e.time)}>
+                {EVENT_TIME.format(new Date(e.time))}
+              </time>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="sub">The last 200 events, kept in the server’s memory. After a restart only what Docker itself still remembers comes back.</p>
     </Modal>
   );
 }

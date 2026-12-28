@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Rikul/DockerDashboard/backend/internal/attention"
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
+	"github.com/Rikul/DockerDashboard/backend/internal/events"
 	"github.com/Rikul/DockerDashboard/backend/internal/registry"
+	"github.com/Rikul/DockerDashboard/backend/internal/stats"
 )
 
 // fakeDocker serves the given JSON bodies by path; a path mapped to an int
@@ -64,6 +69,40 @@ func TestNetworksMembershipFromContainerList(t *testing.T) {
 	s.handleNetworks(w, httptest.NewRequest("GET", "/api/networks", nil))
 	if w.Code != 403 {
 		t.Fatalf("want the daemon's 403, got %d %s", w.Code, w.Body)
+	}
+}
+
+func TestContainersAttention(t *testing.T) {
+	list := []map[string]any{
+		{"Id": "c1", "Names": []string{"/api"}, "State": "exited", "Status": "Exited (1) 2 minutes ago"},
+		{"Id": "c2", "Names": []string{"/db"}, "State": "running", "Status": "Up 2 hours (unhealthy)"},
+		{"Id": "c3", "Names": []string{"/gone"}, "State": "restarting", "Status": "Restarting (1) 1 second ago"},
+		{"Id": "c4", "Names": []string{"/web"}, "State": "running", "Status": "Up 2 hours"},
+	}
+	dc := fakeDocker(t, map[string]any{
+		"/containers/json":    list,
+		"/containers/c1/json": map[string]any{"Id": "c1", "State": map[string]any{"Status": "exited", "ExitCode": 1}},
+		"/containers/c2/json": map[string]any{"Id": "c2", "State": map[string]any{"Status": "running"}},
+		"/containers/c4/json": map[string]any{"Id": "c4", "State": map[string]any{"Status": "running"}},
+		// c3 can't be inspected; what the list says still counts.
+	})
+	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute, nil), events.New(dc), nil)
+	w := httptest.NewRecorder()
+	s.handleContainers(w, httptest.NewRequest("GET", "/api/containers", nil))
+	var got []ContainerView
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil || w.Code != 200 || len(got) != 4 {
+		t.Fatalf("status %d, err %v, got %+v", w.Code, err, got)
+	}
+	want := map[string][]attention.Reason{
+		"api":  {{Kind: attention.Crashed, Text: "Exited with code 1"}},
+		"db":   {{Kind: attention.Unhealthy, Text: "Health check failing"}},
+		"gone": {{Kind: attention.RestartLoop, Text: "Restart loop (0 restarts)"}},
+		"web":  nil,
+	}
+	for _, c := range got {
+		if !reflect.DeepEqual(c.Attention, want[c.Name]) {
+			t.Errorf("%s: got %+v, want %+v", c.Name, c.Attention, want[c.Name])
+		}
 	}
 }
 
@@ -130,6 +169,23 @@ func TestNetworkInspect(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/networks/gone", nil))
+	if w.Code != 404 {
+		t.Fatalf("want the daemon's 404, got %d %s", w.Code, w.Body)
+	}
+}
+
+func TestContainerEvents(t *testing.T) {
+	dc := fakeDocker(t, map[string]any{"/containers/web/json": map[string]any{"Id": "c1"}})
+	s := New(Config{}, dc, stats.New(dc, time.Second, time.Minute, nil), events.New(dc), nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/containers/{id}/events", s.handleContainerEvents)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/containers/web/events", nil))
+	if got := strings.TrimSpace(w.Body.String()); w.Code != 200 || got != `{"events":[],"listening":false}` {
+		t.Fatalf("got %d %s", w.Code, got)
+	}
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/containers/nope/events", nil))
 	if w.Code != 404 {
 		t.Fatalf("want the daemon's 404, got %d %s", w.Code, w.Body)
 	}

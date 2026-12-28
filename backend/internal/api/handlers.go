@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rikul/DockerDashboard/backend/internal/alerts"
+	"github.com/Rikul/DockerDashboard/backend/internal/attention"
 	"github.com/Rikul/DockerDashboard/backend/internal/docker"
 	"github.com/Rikul/DockerDashboard/backend/internal/registry"
 	"github.com/Rikul/DockerDashboard/backend/internal/stats"
@@ -60,6 +62,19 @@ type ContainerView struct {
 	MemBytes      *uint64     `json:"mem_bytes,omitempty"`
 	MemLimit      *uint64     `json:"mem_limit,omitempty"`
 	MemLimitSet   bool        `json:"mem_limit_set"` // false: limit is the host's memory
+
+	Attention []attention.Reason `json:"attention,omitempty"` // why it needs attention, if it does
+}
+
+func (v ContainerView) checkAttention() []attention.Reason {
+	c := attention.Container{
+		State: v.State, Health: v.Health, OOMKilled: v.OOMKilled, ExitCode: v.ExitCode,
+		RestartCount: v.RestartCount, MemBytes: v.MemBytes, MemLimitSet: v.MemLimitSet,
+	}
+	if v.MemLimit != nil {
+		c.MemLimit = *v.MemLimit
+	}
+	return attention.Check(c)
 }
 
 type ImageView struct {
@@ -173,6 +188,7 @@ func (s *Server) handleStatsHistory(w http.ResponseWriter, r *http.Request) {
 func (s *Server) inspect(ctx context.Context, c docker.Container) (docker.ContainerJSON, error) {
 	s.inspectMu.Lock()
 	e, ok := s.inspectCache[c.ID]
+	gen := s.inspectGen[c.ID]
 	s.inspectMu.Unlock()
 	if ok && e.state == c.State && time.Since(e.at) < 30*time.Second {
 		return e.data, nil
@@ -182,7 +198,9 @@ func (s *Server) inspect(ctx context.Context, c docker.Container) (docker.Contai
 		return data, err
 	}
 	s.inspectMu.Lock()
-	s.inspectCache[c.ID] = inspectEntry{state: c.State, at: time.Now(), data: data}
+	if gen == s.inspectGen[c.ID] {
+		s.inspectCache[c.ID] = inspectEntry{state: c.State, at: time.Now(), data: data}
+	}
 	s.inspectMu.Unlock()
 	return data, nil
 }
@@ -258,6 +276,9 @@ func (s *Server) containerViews(ctx context.Context) ([]ContainerView, error) {
 		}()
 	}
 	wg.Wait()
+	for i := range out {
+		out[i].Attention = out[i].checkAttention()
+	}
 	// Drop cache entries for containers that are gone.
 	s.inspectMu.Lock()
 	for id := range s.inspectCache {
@@ -265,9 +286,37 @@ func (s *Server) containerViews(ctx context.Context) ([]ContainerView, error) {
 			delete(s.inspectCache, id)
 		}
 	}
+	for id := range s.inspectGen {
+		if !live[id] {
+			delete(s.inspectGen, id)
+		}
+	}
 	s.inspectMu.Unlock()
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out, nil
+}
+
+// Attention lists every container with why it needs attention, exactly as
+// GET /api/containers reports it. It is the source for alerts.
+func (s *Server) Attention(ctx context.Context) ([]alerts.Container, error) {
+	views, err := s.containerViews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]alerts.Container, len(views))
+	for i, v := range views {
+		out[i] = alerts.Container{ID: v.ID, Name: v.Name, Reasons: v.Attention}
+	}
+	return out, nil
+}
+
+// HostName is the Docker host's name, or "" if it can't be read.
+func (s *Server) HostName(ctx context.Context) string {
+	info, err := s.docker.Info(ctx)
+	if err != nil {
+		return ""
+	}
+	return info.Name
 }
 
 var healthRe = regexp.MustCompile(`\((healthy|unhealthy|health: starting)\)`)
@@ -301,6 +350,21 @@ func (s *Server) handleContainerInspect(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, data)
+}
+
+// handleContainerEvents returns a container's timeline, newest first.
+func (s *Server) handleContainerEvents(w http.ResponseWriter, r *http.Request) {
+	// The inspect turns a name or short id into the full id, and answers 404
+	// for a container that doesn't exist.
+	c, err := s.docker.InspectContainer(r.Context(), r.PathValue("id"))
+	if err != nil {
+		dockerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"listening": s.events.Listening(),
+		"events":    s.events.Timeline(c.ID),
+	})
 }
 
 // handleContainerTop lists a running container's processes (docker top). The

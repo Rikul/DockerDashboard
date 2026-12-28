@@ -31,6 +31,10 @@ services:
       REGISTRY_URL: ${REGISTRY_URL:-}
       REGISTRY_USERNAME: ${REGISTRY_USERNAME:-}
       REGISTRY_PASSWORD: ${REGISTRY_PASSWORD:-}
+      # Optional alerts to ntfy, Slack or Discord (see "Alerts" in the README):
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_FORMAT: ${ALERT_WEBHOOK_FORMAT:-}
+      ALERT_COOLDOWN: ${ALERT_COOLDOWN:-}
     volumes:
       # Full control of Docker. Note: ":ro" on a socket does NOT make the API
       # read-only; READ_ONLY or the socket proxy below does that.
@@ -52,6 +56,7 @@ services:
   #     NETWORKS: 1
   #     INFO: 1
   #     SYSTEM: 1
+  #     EVENTS: 1
   #     POST: 1
   #     DELETE: 1
   #     ALLOW_START: 1

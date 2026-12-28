@@ -905,7 +905,31 @@ select {
   font-size: var(--fs-body);
 }
 
-/* ---- container viewers: top and diff */
+/* ---- container viewers: timeline, top and diff */
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 60vh;
+  overflow: auto;
+}
+.timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.timeline li:last-child {
+  border-bottom: 0;
+}
+.timeline .badge {
+  white-space: normal;
+}
+.timeline time {
+  font-variant-numeric: tabular-nums;
+}
 .logs .ps {
   border-collapse: collapse;
   white-space: nowrap;

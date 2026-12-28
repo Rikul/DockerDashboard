@@ -3,7 +3,7 @@ import { scaleLinear, scaleTime, scaleBand } from 'd3-scale';
 import { line } from 'd3-shape';
 import { leastIndex, max, extent } from 'd3-array';
 import { useWidth } from '../hooks';
-import { fmtBytes, fmtPct } from '../format';
+import { fmtBytes, fmtPct, nearMemLimit } from '../format';
 import type { Container, HistoryMetric } from '../types';
 
 export const SERIES_COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)'];
@@ -215,6 +215,7 @@ export function MemChart({ containers, hostMem, rows = 10 }: { containers: Conta
       name: c.name,
       mem: c.mem_bytes!,
       lim: c.mem_limit_set && c.mem_limit ? c.mem_limit : 0,
+      hot: nearMemLimit(c),
     }))
     .sort((a, b) => b.mem - a.mem)
     .slice(0, rows);
@@ -252,7 +253,7 @@ export function MemChart({ containers, hostMem, rows = 10 }: { containers: Conta
           {data.map((d) => {
             const yy = y(d.name) ?? 0;
             const bw = y.bandwidth();
-            const hot = d.lim > 0 && d.mem / d.lim >= 0.85;
+            const hot = d.hot;
             return (
               <g key={d.name} onPointerEnter={() => setHover(d.name)} onPointerLeave={() => setHover(null)}>
                 <rect x={0} y={yy - (y.step() - bw) / 2} width={W} height={y.step()} fill="transparent" />

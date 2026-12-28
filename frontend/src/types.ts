@@ -37,6 +37,13 @@ export interface Mount {
 
 export type ContainerState = 'created' | 'running' | 'paused' | 'restarting' | 'removing' | 'exited' | 'dead';
 
+export type AttentionKind = 'restart_loop' | 'dead' | 'unhealthy' | 'oom' | 'crashed' | 'memory';
+
+export interface AttentionReason {
+  kind: AttentionKind;
+  text: string;
+}
+
 export interface Container {
   id: string;
   name: string;
@@ -60,6 +67,8 @@ export interface Container {
   mem_bytes?: number;
   mem_limit?: number;
   mem_limit_set: boolean;
+  /** Why it needs attention; absent when it doesn’t. */
+  attention?: AttentionReason[];
 }
 
 export interface Image {
@@ -162,6 +171,20 @@ export interface PruneReport {
 export interface ContainerTop {
   titles: string[];
   processes: string[][];
+}
+
+export type ContainerEventKind = 'started' | 'stopped' | 'exited' | 'died' | 'oom' | 'unhealthy' | 'healthy';
+
+export interface ContainerEvent {
+  time: string;
+  kind: ContainerEventKind;
+  exit_code?: number;
+}
+
+export interface ContainerEvents {
+  /** False while the server has no event stream from the daemon. */
+  listening: boolean;
+  events: ContainerEvent[]; // newest first
 }
 
 export type FsChangeKind = 'added' | 'modified' | 'deleted';

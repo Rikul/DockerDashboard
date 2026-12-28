@@ -40,6 +40,12 @@ const paths = {
       <path d="M5 15V6a2 2 0 0 1 2-2h8" />
     </>
   ),
+  timeline: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.5 2" />
+    </>
+  ),
   processes: <path d="M5 20V11M12 20V4M19 20v-6" />,
   diff: <path d="M12 4v9M7.5 8.5h9M7.5 19h9" />,
   edit: <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4" />,

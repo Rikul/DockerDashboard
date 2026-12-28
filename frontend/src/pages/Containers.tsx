@@ -3,11 +3,11 @@ import { api } from '../api';
 import { useActions } from '../actions';
 import type { MenuEntry } from '../components/ActionMenu';
 import { DataTable, type Column, type Filter } from '../components/DataTable';
-import { DiffViewer, TopViewer } from '../components/ContainerViews';
+import { DiffViewer, TimelineViewer, TopViewer } from '../components/ContainerViews';
 import { InspectViewer, LogViewer } from '../components/LogViewer';
 import { Icon } from '../components/icons';
 import { Badge, Bar, Button, Card, ErrorLine, Skeleton } from '../components/ui';
-import { attentionReason, containerStatus, fmtBytes, fmtDuration, fmtPct, fmtPort, shortHashes } from '../format';
+import { attentionReason, containerStatus, fmtBytes, fmtDuration, fmtPct, fmtPort, nearMemLimit, shortHashes } from '../format';
 import type { Poll } from '../hooks';
 import type { Container } from '../types';
 
@@ -20,7 +20,7 @@ export const containerFilters: Filter<Container>[] = [
   { id: 'attention', label: 'Needs attention', test: (c) => attentionReason(c) != null },
 ];
 
-type Viewer = { kind: 'logs' | 'inspect' | 'top' | 'diff'; c: Container };
+type Viewer = { kind: 'logs' | 'timeline' | 'inspect' | 'top' | 'diff'; c: Container };
 
 /**
  * The row menu for containers, plus the viewers its items open. Shared with
@@ -34,6 +34,7 @@ export function useContainerMenu(refresh: () => Promise<void>): { menu: (c: Cont
   const viewers = viewer && (
     <>
       {viewer.kind === 'logs' && <LogViewer id={viewer.c.id} name={viewer.c.name} onClose={close} />}
+      {viewer.kind === 'timeline' && <TimelineViewer id={viewer.c.id} name={viewer.c.name} onClose={close} />}
       {viewer.kind === 'inspect' && <InspectViewer title={`Inspect · ${viewer.c.name}`} load={() => api.inspectContainer(viewer.c.id)} onClose={close} />}
       {viewer.kind === 'top' && <TopViewer id={viewer.c.id} name={viewer.c.name} onClose={close} />}
       {viewer.kind === 'diff' && <DiffViewer id={viewer.c.id} name={viewer.c.name} onClose={close} />}
@@ -70,6 +71,7 @@ export function useContainerMenu(refresh: () => Promise<void>): { menu: (c: Cont
       );
     return [
       { label: 'Logs', icon: 'logs', onClick: () => setViewer({ kind: 'logs', c }) },
+      { label: 'Timeline', icon: 'timeline', onClick: () => setViewer({ kind: 'timeline', c }) },
       { label: 'Inspect', icon: 'inspect', onClick: () => setViewer({ kind: 'inspect', c }) },
       c.state === 'running' && { label: 'Processes (top)', icon: 'processes', onClick: () => setViewer({ kind: 'top', c }) },
       { label: 'File changes (diff)', icon: 'diff', onClick: () => setViewer({ kind: 'diff', c }) },
@@ -259,7 +261,7 @@ export function ContainersPage({ poll, filter, onFilter }: { poll: Poll<Containe
         if (c.mem_bytes == null) return <span className="muted">—</span>;
         if (!c.mem_limit_set || !c.mem_limit) return <span className="small">{fmtBytes(c.mem_bytes)}</span>;
         const frac = c.mem_bytes / c.mem_limit;
-        return <Bar frac={frac} label={`${fmtBytes(c.mem_bytes)} / ${fmtBytes(c.mem_limit)}`} tone={frac >= 0.85 ? 'bad' : 'accent2'} />;
+        return <Bar frac={frac} label={`${fmtBytes(c.mem_bytes)} / ${fmtBytes(c.mem_limit)}`} tone={nearMemLimit(c) ? 'bad' : 'accent2'} />;
       },
     },
     {
