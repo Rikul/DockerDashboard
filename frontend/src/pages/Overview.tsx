@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { api } from '../api';
 import { DataTable, type Column } from '../components/DataTable';
-import { CpuChart, MemChart } from '../components/charts';
+import { MemChart, UsageChart } from '../components/charts';
 import { Badge, Card, ErrorLine, Kpi, Skeleton } from '../components/ui';
 import { attentionReason, containerStatus, fmtBytes, reclaimableImages, sumSize, unusedVolumes } from '../format';
-import type { Poll } from '../hooks';
-import type { Container, Image, StatsResponse, SystemInfo, Volume } from '../types';
+import { usePoll, type Poll } from '../hooks';
+import type { Container, HistoryMetric, Image, StatsResponse, SystemInfo, Volume } from '../types';
 import { useContainerMenu } from './Containers';
 
 interface Props {
@@ -16,8 +17,48 @@ interface Props {
   go: (tab: string, filter?: string) => void;
 }
 
+/** Chart ranges in hours; 0 is the live view. */
+const HISTORY_RANGES: [hours: number, label: string][] = [
+  [24, '24 hours'],
+  [168, '7 days'],
+];
+
+function RangePicker({ live, value, onChange, label }: { live: string; value: number; onChange: (hours: number) => void; label: string }) {
+  return (
+    <div className="ranges" role="group" aria-label={label}>
+      {[[0, live] as const, ...HISTORY_RANGES].map(([hours, text]) => (
+        <button key={hours} type="button" className="chip" aria-pressed={value === hours} onClick={() => onChange(hours)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The saved history of the containers with the highest averages. Give it a key per range, so a new range starts fresh. */
+function HistoryChart({ hours, metric }: { hours: number; metric: HistoryMetric }) {
+  const { data, error } = usePoll(() => api.statsHistory(hours, metric), 60_000);
+  return (
+    <>
+      {error && <ErrorLine>Couldn’t load the history: {error}</ErrorLine>}
+      {!data ? (
+        !error && <Skeleton height={240} />
+      ) : data.series.length === 0 ? (
+        <p className="muted center chart-empty">No history yet. The chart fills in as samples arrive.</p>
+      ) : (
+        <UsageChart series={data.series} metric={metric} stepSec={data.step_sec} />
+      )}
+    </>
+  );
+}
+
+const historySub = (hours: number, what: string) =>
+  `Highest five by ${hours > 24 ? '30' : '5'}-minute average ${what}, removed ones included`;
+
 export function OverviewPage({ system, containers, images, volumes, stats, go }: Props) {
   const { menu, viewers } = useContainerMenu(containers.refresh);
+  const [cpuHours, setCpuHours] = useState(0);
+  const [memHours, setMemHours] = useState(0);
   const cs = containers.data ?? [];
   const running = cs.filter((c) => c.state === 'running').length;
   const stopped = cs.filter((c) => c.state === 'exited' || c.state === 'dead' || c.state === 'created').length;
@@ -79,18 +120,40 @@ export function OverviewPage({ system, containers, images, volumes, stats, go }:
       </div>
 
       <div className="grid">
-        <Card id="cpu-card" title="CPU, last hour" sub={`Busiest five containers, % of one core, sampled every ${stats.data?.interval_sec ?? 5} s`}>
-          {stats.error && <ErrorLine>Couldn’t load stats: {stats.error}</ErrorLine>}
-          {!stats.data ? (
-            <Skeleton height={240} />
-          ) : stats.data.series.length === 0 ? (
-            <p className="muted center chart-empty">No running containers yet. The chart fills in as samples arrive.</p>
+        <Card
+          id="cpu-card"
+          title="CPU"
+          sub={cpuHours ? `${historySub(cpuHours, 'CPU')}, % of one core` : `Busiest five containers, % of one core, sampled every ${stats.data?.interval_sec ?? 5} s`}
+          actions={<RangePicker live="1 hour" value={cpuHours} onChange={setCpuHours} label="CPU time range" />}
+        >
+          {cpuHours > 0 ? (
+            <HistoryChart key={cpuHours} hours={cpuHours} metric="cpu" />
           ) : (
-            <CpuChart series={stats.data.series} />
+            <>
+              {stats.error && <ErrorLine>Couldn’t load stats: {stats.error}</ErrorLine>}
+              {!stats.data ? (
+                <Skeleton height={240} />
+              ) : stats.data.series.length === 0 ? (
+                <p className="muted center chart-empty">No running containers yet. The chart fills in as samples arrive.</p>
+              ) : (
+                <UsageChart series={stats.data.series} metric="cpu" />
+              )}
+            </>
           )}
         </Card>
-        <Card id="mem-card" title="Memory" sub="Running containers against their limit; red at 85% of the limit or more">
-          {!containers.data ? <Skeleton height={240} /> : <MemChart containers={cs} hostMem={system?.mem_total ?? 0} />}
+        <Card
+          id="mem-card"
+          title="Memory"
+          sub={memHours ? historySub(memHours, 'memory') : 'Running containers against their limit; red at 85% of the limit or more'}
+          actions={<RangePicker live="Now" value={memHours} onChange={setMemHours} label="Memory time range" />}
+        >
+          {memHours > 0 ? (
+            <HistoryChart key={memHours} hours={memHours} metric="mem" />
+          ) : !containers.data ? (
+            <Skeleton height={240} />
+          ) : (
+            <MemChart containers={cs} hostMem={system?.mem_total ?? 0} />
+          )}
         </Card>
       </div>
 

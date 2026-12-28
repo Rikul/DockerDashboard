@@ -4,7 +4,7 @@ import { line } from 'd3-shape';
 import { leastIndex, max, extent } from 'd3-array';
 import { useWidth } from '../hooks';
 import { fmtBytes, fmtPct } from '../format';
-import type { Container, StatsSeries } from '../types';
+import type { Container, HistoryMetric } from '../types';
 
 export const SERIES_COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)'];
 
@@ -18,8 +18,31 @@ function textWidth(s: string): number {
   return ctx.measureText(s).width;
 }
 
-/** CPU of the busiest containers over time, labelled at the line ends. */
-export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSeries[]; top?: number; height?: number }) {
+export interface UsageSeries {
+  id: string;
+  name: string;
+  samples: { ts: string; cpu_pct: number; mem_bytes: number; cpu_max?: number; mem_max?: number }[];
+}
+
+/**
+ * CPU or memory of the first `top` containers over time, labelled at the line
+ * ends. For the long-term history pass stepSec, the time between points: lines
+ * then break where samples are missing, and a line that ended early (the
+ * container stopped) is labelled without a value.
+ */
+export function UsageChart({
+  series,
+  metric,
+  stepSec,
+  top = 5,
+  height = 240,
+}: {
+  series: UsageSeries[];
+  metric: HistoryMetric;
+  stepSec?: number;
+  top?: number;
+  height?: number;
+}) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
 
@@ -29,28 +52,53 @@ export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSerie
         id: s.id,
         name: s.name,
         color: SERIES_COLORS[i % SERIES_COLORS.length]!,
-        pts: s.samples.map((p) => ({ t: new Date(p.ts), v: p.cpu_pct })),
+        pts: s.samples.map((p) => ({
+          t: new Date(p.ts),
+          v: metric === 'cpu' ? p.cpu_pct : p.mem_bytes,
+          peak: metric === 'cpu' ? p.cpu_max : p.mem_max,
+        })),
       })),
-    [series, top],
+    [series, top, metric],
   );
 
   const W = Math.max(width, 280);
   const H = height;
   const all = data.flatMap((d) => d.pts);
-  const yMax = Math.max(100, max(all, (p) => p.v) ?? 0);
-  const endLabel = (d: (typeof data)[number]) => `${d.name} ${fmtPct(d.pts.at(-1)?.v)}`;
+  const yTop = max(all, (p) => p.v) ?? 0;
+  const fmt = metric === 'cpu' ? fmtPct : fmtBytes;
+  // Bytes are scaled in their own unit, so ticks land on whole MB or GB.
+  const unit = metric === 'cpu' ? 1 : 1024 ** Math.max(1, Math.min(4, Math.floor(Math.log2(yTop || 1) / 10)));
+  const yUnits = scaleLinear([0, metric === 'cpu' ? Math.max(100, yTop) : Math.max(1, yTop / unit)], [0, 1]).nice();
+  const yTicks = yUnits.ticks(4).map((v) => v * unit);
+  const fmtY = (v: number) => (metric === 'cpu' ? `${v}%` : v === 0 ? '0' : fmtBytes(v));
+  const gap = stepSec ? stepSec * 1500 : Infinity; // ms: one and a half steps
+  const ended = (d: (typeof data)[number]) => Date.now() - +(d.pts.at(-1)?.t ?? 0) > gap;
+  const endValue = (d: (typeof data)[number]) => (ended(d) ? '' : fmt(d.pts.at(-1)?.v));
   const m = {
     t: 8,
     b: 22,
-    l: textWidth(`${Math.round(yMax)}%`) + 10,
-    r: Math.min(W * 0.4, (max(data, (d) => textWidth(endLabel(d))) ?? 0) + 14),
+    l: (max(yTicks, (v) => textWidth(fmtY(v))) ?? 0) + 10,
+    r: Math.min(W * 0.4, (max(data, (d) => textWidth(`${d.name} ${endValue(d)}`)) ?? 0) + 14),
   };
   const [t0, t1] = extent(all, (p) => p.t) as [Date | undefined, Date | undefined];
-  const x = scaleTime([t0 ?? new Date(Date.now() - 3600e3), t1 ?? new Date()], [m.l, W - m.r]);
-  const y = scaleLinear([0, yMax], [H - m.b, m.t]).nice();
+  // The history runs up to now, even if every line in it ended earlier.
+  const end = stepSec || !t1 ? new Date(Math.max(Date.now(), +(t1 ?? 0))) : t1;
+  const x = scaleTime([t0 ?? new Date(Date.now() - 3600e3), end], [m.l, W - m.r]);
+  const y = scaleLinear([0, yUnits.domain()[1]! * unit], [H - m.b, m.t]);
   const path = line<{ t: Date; v: number }>()
     .x((p) => x(p.t))
     .y((p) => y(p.v));
+  // One subpath per unbroken run of points.
+  const draw = (pts: { t: Date; v: number }[]) => {
+    let d = '';
+    let from = 0;
+    for (let i = 1; i <= pts.length; i++) {
+      if (i < pts.length && +pts[i]!.t - +pts[i - 1]!.t <= gap) continue;
+      d += path(pts.slice(from, i)) ?? '';
+      from = i;
+    }
+    return d;
+  };
 
   // End labels: start at each line's last value, then push apart.
   const labels = data
@@ -64,7 +112,10 @@ export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSerie
     labels[i]!.y = Math.max(m.t + 6, Math.min(labels[i]!.y, limit));
   }
 
-  const times = data[0]?.pts.map((p) => p.t) ?? [];
+  const times = useMemo(
+    () => [...new Set(data.flatMap((d) => d.pts.map((p) => +p.t)))].sort((a, b) => a - b).map((t) => new Date(t)),
+    [data],
+  );
   const hoverT = hover != null ? times[hover] : undefined;
   const nTicks = Math.max(2, Math.floor((W - m.l - m.r) / 80));
   const xTicks = x.ticks(nTicks);
@@ -74,12 +125,12 @@ export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSerie
   return (
     <div className="chart" ref={ref} style={{ minHeight: H }}>
       {width > 0 && (
-        <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="CPU usage over time">
-          {y.ticks(4).map((v) => (
+        <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${metric === 'cpu' ? 'CPU' : 'Memory'} usage over time`}>
+          {yTicks.map((v) => (
             <g key={v}>
               <line x1={m.l} x2={W - m.r} y1={y(v)} y2={y(v)} className="grid" />
               <text x={m.l - 6} y={y(v)} dy="0.32em" textAnchor="end">
-                {v}%
+                {fmtY(v)}
               </text>
             </g>
           ))}
@@ -92,7 +143,7 @@ export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSerie
           {data.map((d) => (
             <path
               key={d.id}
-              d={path(d.pts) ?? ''}
+              d={draw(d.pts)}
               fill="none"
               stroke={d.color}
               strokeWidth={2}
@@ -103,7 +154,7 @@ export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSerie
           ))}
           {labels.map(({ d, y: ly }) => (
             <text key={d.id} x={W - m.r + 6} y={ly} dy="0.32em">
-              <tspan className="strong">{d.name}</tspan> {fmtPct(d.pts.at(-1)?.v)}
+              <tspan className="strong">{d.name}</tspan> {endValue(d)}
             </text>
           ))}
           {hoverT && (
@@ -134,7 +185,9 @@ export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSerie
       )}
       {hoverT && (
         <div className="tip" style={{ left: `clamp(0px, calc(${(x(hoverT) / W) * 100}% + 12px), calc(100% - 180px))`, top: 8 }}>
-          <div className="tip-h">{hoverT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
+          <div className="tip-h">{stepSec
+              ? hoverT.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+              : hoverT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
           {data
             .map((d) => ({ d, p: d.pts.find((q) => +q.t === +hoverT) }))
             .filter((o) => o.p)
@@ -142,7 +195,8 @@ export function CpuChart({ series, top = 5, height = 240 }: { series: StatsSerie
             .map(({ d, p }) => (
               <div key={d.id}>
                 <span className="sw" style={{ background: d.color }} />
-                {d.name} <b>{fmtPct(p!.v)}</b>
+                {d.name} <b>{fmt(p!.v)}</b>
+                {p!.peak != null && <span className="muted"> · peak {fmt(p!.peak)}</span>}
               </div>
             ))}
         </div>
